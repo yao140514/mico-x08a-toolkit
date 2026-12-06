@@ -1058,12 +1058,32 @@ function cleanText(value, maxLength) {
   return text.slice(0, maxLength);
 }
 
+/**
+ * Accepts a web URL, an app deep link (scheme://...), an Android intent:// URI,
+ * "package/Activity?key=value" or a bare package name. Everything else is
+ * dropped. Dangerous local schemes are rejected.
+ */
 function cleanLink(value) {
   const text = String(value || "")
     .replace(/[\u0000-\u001f\u007f<>"']/g, "")
     .trim()
     .slice(0, 500);
-  return /^https?:\/\//i.test(text) ? text : "";
+  if (!text) return "";
+  if (/^https?:\/\//i.test(text)) return text;
+  if (/^intent:/i.test(text)) {
+    return /#Intent;/i.test(text) || /;end/i.test(text) ? text : "";
+  }
+  const schemeMatch = text.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    if (["file", "content", "javascript", "data", "android.resource"].includes(scheme)) {
+      return "";
+    }
+    return text;
+  }
+  if (/^[A-Za-z0-9_.]+\/[A-Za-z0-9_.$]+(\?.*)?$/.test(text)) return text;
+  if (/^[A-Za-z0-9_.]+$/.test(text)) return text;
+  return "";
 }
 
 async function readJson(request) {

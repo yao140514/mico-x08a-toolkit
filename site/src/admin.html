@@ -606,15 +606,15 @@
             <input id="subtitleInput" maxlength="160" placeholder="例如：派大星全家耍宝笑翻全场" />
           </label>
           <label class="field">
-            <span>点击跳转链接（可留空）</span>
-            <input id="linkInput" maxlength="500" placeholder="https://example.com" />
+            <span>点击跳转（网址 / 应用页面，可留空）</span>
+            <input id="linkInput" maxlength="500" placeholder="https://… 或 bilibili://… 或 intent://…" />
           </label>
         </div>
         <div class="url-row" style="margin-top:12px">
           <button class="btn primary" id="saveTextBtn" type="button">保存文字</button>
           <button class="btn ghost" id="clearTextBtn" type="button">清空文字</button>
         </div>
-        <p class="hint">保存后几秒内推送到音箱；两行都为空时恢复小米画报自带的文字。填写链接后，点击文字区域会打开该网址。</p>
+        <p class="hint">保存后几秒内推送到音箱；两行都为空时恢复小米画报自带的文字。跳转支持：网址 <code>https://…</code>、应用 Scheme <code>bilibili://…</code>、<code>intent://…#Intent;…;end</code>、<code>包名/Activity?参数</code>，也可以只填包名。</p>
       </section>
 
       <section class="panel">
@@ -890,9 +890,15 @@
       var imgLinkInput = document.createElement("input");
       imgLinkInput.type = "text";
       imgLinkInput.maxLength = 500;
-      imgLinkInput.placeholder = "点击文字跳转链接（留空用全局）";
+      imgLinkInput.placeholder = "点击跳转：https://… 或 应用 Scheme / intent://（留空用全局）";
       imgLinkInput.value = img.link || "";
       imgLinkInput.style.cssText = imgTitleInput.style.cssText;
+      imgLinkInput.title = "支持 https:// 、bilibili:// 这类应用 Scheme、intent://…#Intent;package=…;end、包名/Activity?参数，或只填包名";
+
+      var imgLinkHint = document.createElement("p");
+      imgLinkHint.className = "hint";
+      imgLinkHint.style.cssText = "margin:2px 0 0;font-size:11px;line-height:1.5";
+      imgLinkHint.textContent = "应用页面示例：bilibili://video/123 ；或包名/Activity?参数；或 intent://…;end";
 
       var imgTextBtn = document.createElement("button");
       imgTextBtn.type = "button";
@@ -905,6 +911,7 @@
       textEditor.appendChild(imgTitleInput);
       textEditor.appendChild(imgSubtitleInput);
       textEditor.appendChild(imgLinkInput);
+      textEditor.appendChild(imgLinkHint);
       textEditor.appendChild(imgTextBtn);
       body.appendChild(textEditor);
 

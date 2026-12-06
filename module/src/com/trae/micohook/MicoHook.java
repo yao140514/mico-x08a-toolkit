@@ -216,6 +216,11 @@ public class MicoHook implements IXposedHookLoadPackage {
             log("hookScreensaver failed: " + t);
         }
         try {
+            hookJumpDispatch(lpparam.classLoader);
+        } catch (Throwable t) {
+            log("hookJumpDispatch failed: " + t);
+        }
+        try {
             hookApplicationCreate();
         } catch (Throwable t) {
             log("hookApplicationCreate failed: " + t);
@@ -840,7 +845,7 @@ public class MicoHook implements IXposedHookLoadPackage {
                 box.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        openLink(activity, overlayLink);
+                        openTarget(activity, overlayLink);
                     }
                 });
             }
@@ -932,20 +937,167 @@ public class MicoHook implements IXposedHookLoadPackage {
         return sRemoteLink;
     }
 
-    private static void openLink(Activity activity, String link) {
-        if (TextUtils.isEmpty(link)) {
+    /**
+     * Opens a web URL, an app deep link (scheme://...), an Android intent:// URI,
+     * "package/Activity?key=value" or a bare package name.
+     */
+    private static void openTarget(Context context, String target) {
+        if (context == null || TextUtils.isEmpty(target)) {
             return;
         }
-        try {
-            if (!link.startsWith("http://") && !link.startsWith("https://")) {
-                return;
-            }
-            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(link));
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            activity.startActivity(intent);
-        } catch (Throwable t) {
-            log("open link: " + t);
+        Intent intent = resolveTarget(context, target);
+        if (intent == null) {
+            log("open target: unsupported " + target);
+            return;
         }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            context.startActivity(intent);
+        } catch (Throwable first) {
+            try {
+                String pkg = null;
+                if (intent.getComponent() != null) {
+                    pkg = intent.getComponent().getPackageName();
+                } else {
+                    pkg = intent.getPackage();
+                }
+                Intent launch = pkg == null
+                        ? null
+                        : context.getPackageManager().getLaunchIntentForPackage(pkg);
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(launch);
+                    return;
+                }
+            } catch (Throwable ignored) {
+            }
+            log("open target: " + first);
+        }
+    }
+
+    private static Intent resolveTarget(Context context, String target) {
+        String value = target.trim();
+        if (value.startsWith("intent:")) {
+            try {
+                return Intent.parseUri(value, Intent.URI_INTENT_SCHEME);
+            } catch (Throwable t) {
+                log("parse intent: " + t);
+                return null;
+            }
+        }
+        int schemeEnd = value.indexOf("://");
+        if (schemeEnd > 0) {
+            String scheme = value.substring(0, schemeEnd).toLowerCase();
+            if ("file".equals(scheme) || "content".equals(scheme)
+                    || "javascript".equals(scheme) || "data".equals(scheme)
+                    || "android.resource".equals(scheme)) {
+                return null;
+            }
+            return new Intent(Intent.ACTION_VIEW, Uri.parse(value));
+        }
+        int query = value.indexOf('?');
+        String component = query >= 0 ? value.substring(0, query) : value;
+        int slash = component.indexOf('/');
+        if (slash > 0) {
+            String pkg = component.substring(0, slash);
+            String cls = component.substring(slash + 1);
+            if (cls.startsWith(".")) {
+                cls = pkg + cls;
+            }
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setClassName(pkg, cls);
+            if (query >= 0) {
+                String queryString = value.substring(query + 1);
+                for (String pair : queryString.split("&")) {
+                    if (pair.isEmpty()) {
+                        continue;
+                    }
+                    int equals = pair.indexOf('=');
+                    String key = equals >= 0 ? pair.substring(0, equals) : pair;
+                    String extra = equals >= 0 ? pair.substring(equals + 1) : "";
+                    try {
+                        key = Uri.decode(key);
+                        extra = Uri.decode(extra);
+                    } catch (Throwable ignored) {
+                    }
+                    if (!TextUtils.isEmpty(key)) {
+                        intent.putExtra(key, extra);
+                    }
+                }
+            }
+            return intent;
+        }
+        if (value.matches("[A-Za-z0-9_.]+")) {
+            return context.getPackageManager().getLaunchIntentForPackage(value);
+        }
+        return null;
+    }
+
+    /**
+     * The stock pictorial click path calls
+     * com.xiaomi.mico.screensaver.data.utils.h.a(Context, Uri). http(s) opens the
+     * built-in web activity, everything else becomes ACTION_VIEW. Intercept our
+     * own targets so app pages / intent:// / "pkg/Activity" also work in inject
+     * mode, while leaving http(s) to the stock behaviour.
+     */
+    private void hookJumpDispatch(ClassLoader classLoader) {
+        try {
+            Class<?> utils = XposedHelpers.findClass(
+                    "com.xiaomi.mico.screensaver.data.utils.h", classLoader);
+            XposedBridge.hookAllMethods(utils, "a", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args == null || param.args.length < 2) {
+                        return;
+                    }
+                    Object contextArg = param.args[0];
+                    Object uriArg = param.args[1];
+                    if (!(contextArg instanceof Context) || !(uriArg instanceof Uri)) {
+                        return;
+                    }
+                    String value = uriArg.toString();
+                    String target = matchConfiguredTarget(value);
+                    if (target == null) {
+                        return;
+                    }
+                    if (value.startsWith("http://") || value.startsWith("https://")) {
+                        return;
+                    }
+                    openTarget((Context) contextArg, target);
+                    param.setResult(null);
+                }
+            });
+            log("jump dispatch hook installed");
+        } catch (Throwable t) {
+            log("jump dispatch hook failed: " + t);
+        }
+    }
+
+    private static String matchConfiguredTarget(String value) {
+        if (TextUtils.isEmpty(value)) {
+            return null;
+        }
+        String decoded;
+        try {
+            decoded = Uri.decode(value);
+        } catch (Throwable t) {
+            decoded = value;
+        }
+        List<RemoteImage> images = sRemoteImages;
+        if (images != null) {
+            for (RemoteImage image : images) {
+                if (!TextUtils.isEmpty(image.link)
+                        && (value.equals(image.link) || decoded.equals(image.link))) {
+                    return image.link;
+                }
+            }
+        }
+        String global = sRemoteLink;
+        if (!TextUtils.isEmpty(global)
+                && (value.equals(global) || decoded.equals(global))) {
+            return global;
+        }
+        return null;
     }
 
     private static void hideScreensaverOverlay(Activity activity) {
