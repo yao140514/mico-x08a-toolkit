@@ -147,6 +147,16 @@ public class MicoHook implements IXposedHookLoadPackage {
     private static volatile boolean sFirstShellPoll = true;
     private static volatile boolean sMainProcess;
 
+    private static final String VIA_PACKAGE = "mark.via";
+    private static volatile boolean sScreenControlActive;
+    private static volatile Thread sScreenCaptureThread;
+    private static volatile Thread sScreenInputThread;
+    private static volatile int sScreenWidth;
+    private static volatile int sScreenHeight;
+    private static volatile long sLastScreenErrorLog;
+    private static volatile boolean sViaChecked;
+    private static volatile boolean sViaAvailable;
+
     /**
      * Injected pictorials are mutated in place, so a snapshot of the original
      * fields is kept to make the injection fully reversible (restore stock
@@ -850,7 +860,15 @@ public class MicoHook implements IXposedHookLoadPackage {
                 box.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        openTarget(activity, overlayLink);
+                        if (openTarget(activity, overlayLink)) {
+                            return;
+                        }
+                        try {
+                            Intent fallback = new Intent(Intent.ACTION_VIEW, Uri.parse(overlayLink));
+                            fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            activity.startActivity(fallback);
+                        } catch (Throwable ignored) {
+                        }
                     }
                 });
             }
@@ -944,20 +962,26 @@ public class MicoHook implements IXposedHookLoadPackage {
 
     /**
      * Opens a web URL, an app deep link (scheme://...), an Android intent:// URI,
-     * "package/Activity?key=value" or a bare package name.
+     * "package/Activity?key=value" or a bare package name. Web URLs prefer Via
+     * (mark.via) when installed. Returns true when it was handled, false when the
+     * caller should fall back to the stock behaviour.
      */
-    private static void openTarget(Context context, String target) {
+    private static boolean openTarget(Context context, String target) {
         if (context == null || TextUtils.isEmpty(target)) {
-            return;
+            return false;
+        }
+        if (isWebUrl(target)) {
+            return openWithVia(context, target);
         }
         Intent intent = resolveTarget(context, target);
         if (intent == null) {
             log("open target: unsupported " + target);
-            return;
+            return false;
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             context.startActivity(intent);
+            return true;
         } catch (Throwable first) {
             try {
                 String pkg = null;
@@ -972,12 +996,51 @@ public class MicoHook implements IXposedHookLoadPackage {
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     context.startActivity(launch);
-                    return;
+                    return true;
                 }
             } catch (Throwable ignored) {
             }
             log("open target: " + first);
+            return false;
         }
+    }
+
+    private static boolean isWebUrl(String value) {
+        if (value == null) {
+            return false;
+        }
+        String lower = value.toLowerCase();
+        return lower.startsWith("http://") || lower.startsWith("https://");
+    }
+
+    private static boolean openWithVia(Context context, String url) {
+        if (!isViaAvailable(context)) {
+            return false;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.setPackage(VIA_PACKAGE);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (Throwable t) {
+            log("via open: " + t);
+            return false;
+        }
+    }
+
+    private static boolean isViaAvailable(Context context) {
+        if (sViaChecked) {
+            return sViaAvailable;
+        }
+        sViaChecked = true;
+        try {
+            context.getPackageManager().getPackageInfo(VIA_PACKAGE, 0);
+            sViaAvailable = true;
+        } catch (Throwable t) {
+            sViaAvailable = false;
+        }
+        return sViaAvailable;
     }
 
     private static Intent resolveTarget(Context context, String target) {
@@ -1042,8 +1105,8 @@ public class MicoHook implements IXposedHookLoadPackage {
      * The stock pictorial click path calls
      * com.xiaomi.mico.screensaver.data.utils.h.a(Context, Uri). http(s) opens the
      * built-in web activity, everything else becomes ACTION_VIEW. Intercept our
-     * own targets so app pages / intent:// / "pkg/Activity" also work in inject
-     * mode, while leaving http(s) to the stock behaviour.
+     * own targets so web links can use Via and app pages / intent:// /
+     * "pkg/Activity" also work in inject mode.
      */
     private void hookJumpDispatch(ClassLoader classLoader) {
         try {
@@ -1065,11 +1128,15 @@ public class MicoHook implements IXposedHookLoadPackage {
                     if (target == null) {
                         return;
                     }
-                    if (value.startsWith("http://") || value.startsWith("https://")) {
+                    if (isWebUrl(value)) {
+                        if (openWithVia((Context) contextArg, target)) {
+                            param.setResult(null);
+                        }
                         return;
                     }
-                    openTarget((Context) contextArg, target);
-                    param.setResult(null);
+                    if (openTarget((Context) contextArg, target)) {
+                        param.setResult(null);
+                    }
                 }
             });
             log("jump dispatch hook installed");
@@ -1112,12 +1179,10 @@ public class MicoHook implements IXposedHookLoadPackage {
                     if (target == null) {
                         return;
                     }
-                    if (url.startsWith("http://") || url.startsWith("https://")) {
-                        return;
+                    if (openTarget((Context) param.args[0], target)) {
+                        param.setResult(null);
+                        log("click intercept: " + target);
                     }
-                    openTarget((Context) param.args[0], target);
-                    param.setResult(null);
-                    log("click intercept: " + target);
                 }
             });
             log("pictorial click hook installed");
@@ -2018,6 +2083,334 @@ public class MicoHook implements IXposedHookLoadPackage {
     }
 
     // ------------------------------------------------------------------
+    // 4b. Web screen control (screencap upload + input injection)
+    // ------------------------------------------------------------------
+
+    private static final class ScreenFrame {
+        final byte[] jpeg;
+        final int width;
+        final int height;
+
+        ScreenFrame(byte[] jpeg, int width, int height) {
+            this.jpeg = jpeg;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    private static void setScreenControlActive(boolean active) {
+        if (!sMainProcess || active == sScreenControlActive) {
+            return;
+        }
+        sScreenControlActive = active;
+        if (!active) {
+            log("screen control: off");
+            Thread capture = sScreenCaptureThread;
+            Thread input = sScreenInputThread;
+            sScreenCaptureThread = null;
+            sScreenInputThread = null;
+            if (capture != null) {
+                capture.interrupt();
+            }
+            if (input != null) {
+                input.interrupt();
+            }
+            return;
+        }
+        log("screen control: on");
+        Thread capture = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                screenCaptureLoop();
+            }
+        }, "MicoHookScreenCapture");
+        capture.setDaemon(true);
+        sScreenCaptureThread = capture;
+        capture.start();
+
+        Thread input = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                screenInputLoop();
+            }
+        }, "MicoHookScreenInput");
+        input.setDaemon(true);
+        sScreenInputThread = input;
+        input.start();
+    }
+
+    private static void screenCaptureLoop() {
+        while (sScreenControlActive) {
+            long started = System.currentTimeMillis();
+            try {
+                ScreenFrame frame = captureScreenFrame();
+                if (frame != null && sScreenControlActive) {
+                    sScreenWidth = frame.width;
+                    sScreenHeight = frame.height;
+                    uploadScreenFrame(frame);
+                }
+            } catch (Throwable t) {
+                logScreenError("capture", t);
+            }
+            long wait = 700L - (System.currentTimeMillis() - started);
+            if (wait < 60L) {
+                wait = 60L;
+            }
+            try {
+                Thread.sleep(wait);
+            } catch (InterruptedException e) {
+                if (!sScreenControlActive) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private static void logScreenError(String stage, Throwable t) {
+        long now = System.currentTimeMillis();
+        if (now - sLastScreenErrorLog < 10000L) {
+            return;
+        }
+        sLastScreenErrorLog = now;
+        log("screen " + stage + ": " + t);
+    }
+
+    private static ScreenFrame captureScreenFrame() throws Exception {
+        Process process = null;
+        try {
+            ProcessBuilder builder = new ProcessBuilder("su", "-c", "screencap -p");
+            builder.redirectErrorStream(false);
+            builder.directory(new File("/"));
+            builder.environment().put("PATH",
+                    "/sbin:/system/sbin:/system/bin:/system/xbin"
+                            + ":/odm/bin:/vendor/bin:/vendor/xbin");
+            process = builder.start();
+
+            ByteArrayOutputStream raw = new ByteArrayOutputStream(1 << 20);
+            InputStream in = process.getInputStream();
+            byte[] buffer = new byte[16384];
+            int read;
+            int total = 0;
+            while ((read = in.read(buffer)) != -1) {
+                total += read;
+                if (total > (8 << 20)) {
+                    break;
+                }
+                raw.write(buffer, 0, read);
+            }
+            in.close();
+
+            boolean finished = process.waitFor(8, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroy();
+                return null;
+            }
+            byte[] png = raw.toByteArray();
+            if (png.length < 128) {
+                return null;
+            }
+
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(png, 0, png.length, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                return null;
+            }
+
+            int sample = 1;
+            while (bounds.outWidth / (sample * 2) >= 480
+                    && bounds.outHeight / (sample * 2) >= 320) {
+                sample *= 2;
+            }
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = sample;
+            Bitmap bitmap = BitmapFactory.decodeByteArray(png, 0, png.length, options);
+            if (bitmap == null) {
+                return null;
+            }
+
+            int originalWidth = bounds.outWidth;
+            int originalHeight = bounds.outHeight;
+            Bitmap scaled = bitmap;
+            if (bitmap.getWidth() > 480) {
+                int width = 480;
+                int height = Math.max(1,
+                        Math.round(bitmap.getHeight() * 480f / bitmap.getWidth()));
+                scaled = Bitmap.createScaledBitmap(bitmap, width, height, true);
+                if (scaled != bitmap) {
+                    bitmap.recycle();
+                }
+            }
+            ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+            scaled.compress(Bitmap.CompressFormat.JPEG, 55, jpeg);
+            scaled.recycle();
+            return new ScreenFrame(jpeg.toByteArray(), originalWidth, originalHeight);
+        } finally {
+            if (process != null) {
+                process.destroy();
+            }
+        }
+    }
+
+    private static void uploadScreenFrame(ScreenFrame frame) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(
+                    apiBase() + "/api/screen/frame").openConnection();
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(12000);
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setUseCaches(false);
+            connection.setRequestProperty("Content-Type", "image/jpeg");
+            connection.setRequestProperty("X-Screen-Width", String.valueOf(frame.width));
+            connection.setRequestProperty("X-Screen-Height", String.valueOf(frame.height));
+            connection.setRequestProperty("User-Agent", "MicoHook/2.5");
+            byte[] data = frame.jpeg;
+            connection.setFixedLengthStreamingMode(data.length);
+            connection.getOutputStream().write(data);
+            connection.getOutputStream().close();
+            int code = connection.getResponseCode();
+            if (code >= 400) {
+                logScreenError("upload", new java.io.IOException("HTTP " + code));
+            }
+        } catch (Throwable t) {
+            logScreenError("upload", t);
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private static void screenInputLoop() {
+        long since = 0L;
+        while (sScreenControlActive) {
+            try {
+                JSONObject data = fetchScreenPoll(since);
+                if (data == null) {
+                    sleepQuietly(800L);
+                    continue;
+                }
+                if (!data.optBoolean("active", false)) {
+                    sleepQuietly(1500L);
+                    continue;
+                }
+                JSONArray inputs = data.optJSONArray("inputs");
+                if (inputs != null) {
+                    for (int i = 0; i < inputs.length(); i++) {
+                        JSONObject item = inputs.optJSONObject(i);
+                        if (item != null) {
+                            runScreenInput(item);
+                        }
+                    }
+                }
+                long seq = data.optLong("seq", since);
+                if (seq > since) {
+                    since = seq;
+                }
+            } catch (Throwable t) {
+                logScreenError("input poll", t);
+                sleepQuietly(1200L);
+            }
+        }
+    }
+
+    private static JSONObject fetchScreenPoll(long since) throws Exception {
+        HttpURLConnection connection = null;
+        try {
+            String url = apiBase() + "/api/screen/poll?since=" + since
+                    + "&t=" + System.currentTimeMillis();
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(30000);
+            connection.setRequestMethod("GET");
+            connection.setUseCaches(false);
+            connection.setRequestProperty("Cache-Control", "no-cache");
+            connection.setRequestProperty("User-Agent", "MicoHook/2.5");
+            int code = connection.getResponseCode();
+            if (code == HttpURLConnection.HTTP_NO_CONTENT) {
+                return null;
+            }
+            if (code != HttpURLConnection.HTTP_OK) {
+                return null;
+            }
+            String body = readAll(connection.getInputStream(), 65536);
+            return new JSONObject(body);
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private static void runScreenInput(JSONObject item) {
+        String type = item.optString("type", "");
+        int width = sScreenWidth > 0 ? sScreenWidth : 480;
+        int height = sScreenHeight > 0 ? sScreenHeight : 800;
+        String cmd = null;
+        if ("tap".equals(type)) {
+            int x = toPixel(item.optDouble("x", 0), width);
+            int y = toPixel(item.optDouble("y", 0), height);
+            cmd = "input tap " + x + " " + y;
+        } else if ("swipe".equals(type)) {
+            int x1 = toPixel(item.optDouble("x", 0), width);
+            int y1 = toPixel(item.optDouble("y", 0), height);
+            int x2 = toPixel(item.optDouble("x2", 0), width);
+            int y2 = toPixel(item.optDouble("y2", 0), height);
+            int duration = (int) Math.max(50L,
+                    Math.min(1500L, Math.round(item.optDouble("duration", 300))));
+            cmd = "input swipe " + x1 + " " + y1 + " " + x2 + " " + y2 + " " + duration;
+        } else if ("key".equals(type)) {
+            int key = item.optInt("key", -1);
+            if (key != 3 && key != 4 && key != 24 && key != 25
+                    && key != 26 && key != 187) {
+                return;
+            }
+            cmd = "input keyevent " + key;
+        }
+        if (cmd == null) {
+            return;
+        }
+        try {
+            ProcessBuilder builder = new ProcessBuilder("su", "-c", cmd);
+            builder.redirectErrorStream(true);
+            builder.directory(new File("/"));
+            builder.environment().put("PATH",
+                    "/sbin:/system/sbin:/system/bin:/system/xbin"
+                            + ":/odm/bin:/vendor/bin:/vendor/xbin");
+            Process process = builder.start();
+            try {
+                readAll(process.getInputStream(), 4096);
+            } catch (Throwable ignored) {
+            }
+            if (!process.waitFor(5, TimeUnit.SECONDS)) {
+                process.destroy();
+            }
+        } catch (Throwable t) {
+            logScreenError("input", t);
+        }
+    }
+
+    private static int toPixel(double value, int size) {
+        int pixel = (int) Math.round(value * size);
+        if (pixel < 0) {
+            return 0;
+        }
+        if (pixel >= size) {
+            return size - 1;
+        }
+        return pixel;
+    }
+
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------------
     // 5. Installed app report (for the web app manager)
     // ------------------------------------------------------------------
 
@@ -2142,6 +2535,7 @@ public class MicoHook implements IXposedHookLoadPackage {
             }
         }
         long appsRev = json.optLong("appsRev", 0L);
+        boolean screenActive = json.optBoolean("screenActive", false);
 
         List<String> nextUrls;
         List<RemoteImage> nextImages;
@@ -2178,7 +2572,8 @@ public class MicoHook implements IXposedHookLoadPackage {
                 .append(nextUrls).append('|')
                 .append(nextGlobalTitle).append('|').append(nextGlobalSubtitle)
                 .append('|').append(nextGlobalLink)
-                .append('|').append(hiddenApps).append('|').append(appsRev);
+                .append('|').append(hiddenApps).append('|').append(appsRev)
+                .append('|').append(screenActive);
         for (RemoteImage image : nextImages) {
             fingerprint.append('|').append(image.url)
                     .append('\u0001').append(image.title)
@@ -2202,6 +2597,8 @@ public class MicoHook implements IXposedHookLoadPackage {
         sRemoteSubtitle = nextGlobalSubtitle;
         sRemoteLink = nextGlobalLink;
         sRenderMode = nextMode;
+
+        setScreenControlActive(screenActive);
 
         synchronized (sImageAssignments) {
             sImageAssignments.clear();

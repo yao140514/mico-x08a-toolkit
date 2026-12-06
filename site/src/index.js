@@ -2,7 +2,9 @@ import adminHtml from "./admin.html";
 import defaultImage from "./default.jpg";
 
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+const MAX_FRAME_BYTES = 640 * 1024;
 const MAX_SHELL_OUTPUT = 32 * 1024;
+const SCREEN_INPUT_TTL_MS = 4000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const STATE_KEY = "state";
 const IMAGE_PREFIX = "img:";
@@ -43,8 +45,13 @@ export default {
  * One hub per deployment. Holds the latest device config in storage and keeps
  * pending long-poll requests open until a new config / shell command arrives.
  * This is what turns the old 30s polling into near-real-time push.
+ *
+ * DeviceHub2 is the active class; DeviceHub is kept as a compatible subclass so
+ * existing object namespaces keep deploying cleanly. New sequences use
+ * timestamps so a re-created hub never emits ids older than the device's
+ * persisted "since" value.
  */
-export class DeviceHub {
+export class DeviceHub2 {
   constructor(state, env) {
     this.state = state;
     this.env = env;
@@ -53,6 +60,16 @@ export class DeviceHub {
     this.results = [];
     this.shellSeq = 0;
     this.waiters = new Set();
+    this.screen = {
+      active: false,
+      frame: null,
+      frameAt: 0,
+      width: 0,
+      height: 0,
+      seq: 0,
+      inputs: [],
+    };
+    this.screenWaiters = new Set();
     this.ready = this.load();
   }
 
@@ -79,6 +96,7 @@ export class DeviceHub {
       const raw = await this.env.SCREEN_KV.get(STATE_KEY, "json");
       const state = normalizeState(raw);
       this.config = buildDeviceConfig(state, publicOrigin(this.env));
+      this.screen.active = Boolean(this.config.screenActive);
       await this.state.storage.put("config", this.config);
     } catch (err) {
       console.error("hub init failed", err);
@@ -100,8 +118,16 @@ export class DeviceHub {
       const body = await request.json().catch(() => null);
       if (body && body.config) {
         this.config = body.config;
+        const active = Boolean(this.config.screenActive);
+        if (active !== this.screen.active) {
+          this.screen.active = active;
+          this.screen.inputs = [];
+        } else {
+          this.screen.active = active;
+        }
         await this.state.storage.put("config", this.config);
         this.notifyWaiters();
+        this.notifyScreenWaiters();
       }
       return json({ ok: true });
     }
@@ -130,7 +156,7 @@ export class DeviceHub {
       const id =
         body.id ||
         crypto.randomUUID().replace(/-/g, "").slice(0, 16);
-      this.shellSeq += 1;
+      this.shellSeq = Math.max(this.shellSeq + 1, Date.now());
       const item = {
         id,
         cmd: cmd.slice(0, 2000),
@@ -181,6 +207,68 @@ export class DeviceHub {
       return json({ result });
     }
 
+    if (path === "/frame" && request.method === "POST") {
+      const width = Number(url.searchParams.get("w")) || 0;
+      const height = Number(url.searchParams.get("h")) || 0;
+      const body = await request.arrayBuffer().catch(() => null);
+      if (!body || body.byteLength === 0 || body.byteLength > MAX_FRAME_BYTES) {
+        return json({ ok: false, error: "帧数据不合法" }, 413);
+      }
+      this.screen.frame = body;
+      this.screen.frameAt = Date.now();
+      this.screen.width = width;
+      this.screen.height = height;
+      return json({ ok: true });
+    }
+
+    if (path === "/frame" && request.method === "GET") {
+      if (!this.screen.frame) return new Response("Not Found", { status: 404 });
+      return new Response(this.screen.frame, {
+        status: 200,
+        headers: {
+          "Content-Type": "image/jpeg",
+          "Cache-Control": "no-store, max-age=0",
+          "X-Screen-Width": String(this.screen.width || 0),
+          "X-Screen-Height": String(this.screen.height || 0),
+          "X-Screen-At": String(this.screen.frameAt || 0),
+        },
+      });
+    }
+
+    if (path === "/screen-input" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body.type !== "string") {
+        return json({ ok: false, error: "参数错误" }, 400);
+      }
+      this.screen.seq = Math.max(this.screen.seq + 1, Date.now());
+      const item = {
+        type: body.type,
+        x: Number(body.x) || 0,
+        y: Number(body.y) || 0,
+        x2: Number(body.x2) || 0,
+        y2: Number(body.y2) || 0,
+        duration: Number(body.duration) || 0,
+        key: Number(body.key) || 0,
+        seq: this.screen.seq,
+        at: Date.now(),
+      };
+      this.screen.inputs.push(item);
+      if (this.screen.inputs.length > 30) {
+        this.screen.inputs = this.screen.inputs.slice(-30);
+      }
+      this.notifyScreenWaiters();
+      return json({ ok: true, seq: item.seq });
+    }
+
+    if (path === "/screen-poll" && request.method === "GET") {
+      const since = Number(url.searchParams.get("since") || 0);
+      const immediate = this.screenPollData(since);
+      if (immediate) return json(immediate);
+      const data = await this.waitForScreen(since);
+      if (!data) return new Response(null, { status: 204 });
+      return json(data);
+    }
+
     return json({ error: "Not Found" }, 404);
   }
 
@@ -220,7 +308,56 @@ export class DeviceHub {
       waiter.resolve(data);
     }
   }
+
+  screenPollData(since) {
+    if (!this.screen.active) {
+      return { active: false, seq: this.screen.seq, inputs: [] };
+    }
+    const now = Date.now();
+    this.screen.inputs = this.screen.inputs.filter(
+      (item) => now - item.at <= SCREEN_INPUT_TTL_MS,
+    );
+    const inputs = this.screen.inputs
+      .filter((item) => item.seq > since)
+      .map((item) => ({
+        type: item.type,
+        x: item.x,
+        y: item.y,
+        x2: item.x2,
+        y2: item.y2,
+        duration: item.duration,
+        key: item.key,
+        seq: item.seq,
+      }));
+    if (inputs.length > 0) {
+      return { active: true, seq: this.screen.seq, inputs };
+    }
+    return null;
+  }
+
+  waitForScreen(since) {
+    return new Promise((resolve) => {
+      const waiter = { since, resolve, timer: null };
+      waiter.timer = setTimeout(() => {
+        this.screenWaiters.delete(waiter);
+        resolve(null);
+      }, POLL_WAIT_MS);
+      this.screenWaiters.add(waiter);
+    });
+  }
+
+  notifyScreenWaiters() {
+    for (const waiter of Array.from(this.screenWaiters)) {
+      const data = this.screenPollData(waiter.since);
+      if (!data) continue;
+      clearTimeout(waiter.timer);
+      this.screenWaiters.delete(waiter);
+      waiter.resolve(data);
+    }
+  }
 }
+
+export class DeviceHub extends DeviceHub2 {}
 
 /* ---------------------------------- 图片接口 ---------------------------------- */
 
@@ -310,6 +447,7 @@ function buildDeviceConfig(state, origin) {
     rev,
     hiddenApps: state.hiddenApps || [],
     appsRev: state.appsRev || 0,
+    screenActive: state.screenActive === true,
     pushedAt: new Date().toISOString(),
   };
 }
@@ -405,6 +543,13 @@ async function handleApi(request, env, url) {
     return handleDeviceApps(request, env);
   }
 
+  if (path === "/api/screen/frame" && request.method === "POST") {
+    return handleDeviceFrame(request, env);
+  }
+  if (path === "/api/screen/poll" && request.method === "GET") {
+    return handleDeviceScreenPoll(request, env, url);
+  }
+
   if (path === "/api/login" && request.method === "POST") {
     return handleLogin(request, env);
   }
@@ -431,6 +576,7 @@ async function handleApi(request, env, url) {
       renderMode: state.renderMode,
       hiddenApps: state.hiddenApps,
       appsRev: state.appsRev,
+      screenActive: state.screenActive === true,
       shellAvailable: Boolean(env.SHELL_PASSWORD),
     });
   }
@@ -441,6 +587,18 @@ async function handleApi(request, env, url) {
 
   if (path === "/api/image-text" && request.method === "POST") {
     return handleImageText(request, env);
+  }
+
+  if (path === "/api/screen.jpg" && request.method === "GET") {
+    return handleLiveFrame(request, env);
+  }
+
+  if (path === "/api/screen/active" && request.method === "POST") {
+    return handleScreenActive(request, env);
+  }
+
+  if (path === "/api/screen/input" && request.method === "POST") {
+    return handleScreenInput(request, env);
   }
 
   if (path === "/api/screen" && request.method === "POST") {
@@ -803,6 +961,111 @@ async function handleDeviceShellResult(request, env) {
   return json({ ok: true });
 }
 
+async function handleDeviceFrame(request, env) {
+  if (!env.DEVICE_HUB) return json({ error: "实时通道未配置" }, 503);
+  const length = Number(request.headers.get("Content-Length") || 0);
+  if (length > MAX_FRAME_BYTES) {
+    return json({ error: "帧过大" }, 413);
+  }
+  const type = (request.headers.get("Content-Type") || "").toLowerCase();
+  if (!type.startsWith("image/jpeg") && !type.startsWith("image/jpg")) {
+    return json({ error: "仅支持 JPEG 帧" }, 415);
+  }
+  const body = await request.arrayBuffer().catch(() => null);
+  if (!body || body.byteLength === 0 || body.byteLength > MAX_FRAME_BYTES) {
+    return json({ error: "帧数据不合法" }, 413);
+  }
+  const width = Math.max(0, Math.min(4096, Number(request.headers.get("X-Screen-Width")) || 0));
+  const height = Math.max(0, Math.min(4096, Number(request.headers.get("X-Screen-Height")) || 0));
+  await hubStub(env).fetch(`https://hub/frame?w=${width}&h=${height}`, {
+    method: "POST",
+    headers: { "Content-Type": "image/jpeg" },
+    body,
+  });
+  return json({ ok: true });
+}
+
+async function handleLiveFrame(request, env) {
+  if (!env.DEVICE_HUB) return new Response("Not Found", { status: 404 });
+  const res = await hubStub(env).fetch("https://hub/frame");
+  if (!res.ok) return new Response("No Frame", { status: 404 });
+  return new Response(res.body, {
+    status: 200,
+    headers: {
+      "Content-Type": "image/jpeg",
+      "Cache-Control": "no-store, max-age=0",
+      "X-Content-Type-Options": "nosniff",
+      "X-Screen-Width": res.headers.get("X-Screen-Width") || "0",
+      "X-Screen-Height": res.headers.get("X-Screen-Height") || "0",
+      "X-Screen-At": res.headers.get("X-Screen-At") || "0",
+    },
+  });
+}
+
+async function handleScreenActive(request, env) {
+  const body = await readJson(request);
+  if (!body || typeof body.active !== "boolean") {
+    return json({ error: "请求格式错误" }, 400);
+  }
+  const state = await loadState(env);
+  state.screenActive = body.active;
+  await saveState(env, state);
+  return json({ ok: true, active: state.screenActive });
+}
+
+async function handleScreenInput(request, env) {
+  if (!env.DEVICE_HUB) return json({ error: "实时通道未配置" }, 503);
+  const body = await readJson(request);
+  if (!body || typeof body.type !== "string") {
+    return json({ error: "请求格式错误" }, 400);
+  }
+
+  const norm = (value) => Math.max(0, Math.min(1, Number(value) || 0));
+  const payload = { type: body.type };
+  if (body.type === "tap") {
+    payload.x = norm(body.x);
+    payload.y = norm(body.y);
+  } else if (body.type === "swipe") {
+    payload.x = norm(body.x);
+    payload.y = norm(body.y);
+    payload.x2 = norm(body.x2);
+    payload.y2 = norm(body.y2);
+    payload.duration = Math.max(50, Math.min(1500, Number(body.duration) || 300));
+  } else if (body.type === "key") {
+    const allowed = [3, 4, 24, 25, 26, 187];
+    const key = Number(body.key);
+    if (!allowed.includes(key)) {
+      return json({ error: "不支持的按键" }, 400);
+    }
+    payload.key = key;
+  } else {
+    return json({ error: "不支持的操作" }, 400);
+  }
+
+  const res = await hubStub(env).fetch("https://hub/screen-input", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  return json({ ok: true, seq: data.seq || 0 });
+}
+
+async function handleDeviceScreenPoll(request, env, url) {
+  if (!env.DEVICE_HUB) return new Response(null, { status: 204 });
+  const target = new URL("https://hub/screen-poll");
+  target.searchParams.set("since", url.searchParams.get("since") || "0");
+  const res = await hubStub(env).fetch(target.toString());
+  return new Response(res.body, {
+    status: res.status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store, max-age=0",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
 async function handleDeviceApps(request, env) {
   const body = await readJson(request);
   const apps = Array.isArray(body?.apps)
@@ -877,6 +1140,7 @@ function normalizeState(state) {
         ? state.hiddenApps.filter((value) => typeof value === "string")
         : [],
       appsRev: Number.isFinite(state.appsRev) ? state.appsRev : 0,
+      screenActive: state.screenActive === true,
     };
   }
   return {
@@ -892,6 +1156,7 @@ function normalizeState(state) {
     renderMode: "inject",
     hiddenApps: [],
     appsRev: 0,
+    screenActive: false,
   };
 }
 

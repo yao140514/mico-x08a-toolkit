@@ -496,6 +496,53 @@
 
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+  /* ---------- 控屏 ---------- */
+  .screen-stage {
+    position: relative;
+    margin: 16px auto 0;
+    width: 100%;
+    max-width: 340px;
+    aspect-ratio: 3 / 5;
+    background: #050608;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.6);
+  }
+
+  .screen-stage img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-drag: none;
+    cursor: crosshair;
+  }
+
+  .screen-placeholder {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+    pointer-events: none;
+    line-height: 1.7;
+  }
+
+  .screen-placeholder span { font-size: 12px; color: #6c6d68; }
+
+  .control-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; }
+
   @media (max-width: 640px) {
     .topbar { padding: 14px 18px; }
     .wrap { padding: 28px 16px 48px; }
@@ -505,6 +552,7 @@
     .hero-stat span { font-size: 22px; }
     .url-row .btn { flex: 1; }
     .gallery { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+    .screen-stage { max-width: 100%; }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -589,6 +637,28 @@
         </div>
         <p class="hint" id="screenHint">关闭后音箱恢复小米原版画报；“我的应用”等其他功能不受影响。</p>
         <p class="hint" id="renderHint">原生注入会直接替换画报内容，保留原时钟和交互；全屏覆盖兼容视频画报。</p>
+      </section>
+
+      <section class="panel" id="controlPanel">
+        <div class="panel-head">
+          <h2>控屏</h2>
+          <span class="tag" id="controlStateTag">未开启</span>
+        </div>
+        <p class="hint">开启后音箱会持续截图上传（约 1 帧/秒），在画面上点击或滑动即可操作。画面只有登录后可见；需要 MicoHook 2.5.0+，首次使用请确认「桌面」已获 root 权限。</p>
+        <div class="url-row" style="margin:12px 0 0">
+          <button class="btn primary" id="controlStartBtn" type="button">开启控屏</button>
+          <button class="btn ghost" id="controlStopBtn" type="button" disabled>停止控屏</button>
+        </div>
+        <div class="control-toolbar">
+          <button class="btn small" id="controlBackBtn" type="button" disabled>返回</button>
+          <button class="btn small" id="controlHomeBtn" type="button" disabled>主页</button>
+          <button class="btn small" id="controlRecentsBtn" type="button" disabled>最近任务</button>
+        </div>
+        <div id="screenStage" class="screen-stage">
+          <img id="screenImg" alt="音箱屏幕" draggable="false" hidden />
+          <div id="screenPlaceholder" class="screen-placeholder">未开启控屏<span>点击上方「开启控屏」后在这里操作</span></div>
+        </div>
+        <p class="hint" id="controlStatus">—</p>
       </section>
 
       <section class="panel">
@@ -689,7 +759,7 @@
 (function () {
   "use strict";
 
-  var state = { images: [], mode: "random", activeId: null, maxUploadBytes: 4 * 1024 * 1024, title: "", subtitle: "", link: "", rev: 1, screensaverEnabled: true, renderMode: "inject", hiddenApps: [], appsRev: 0, shellAvailable: false };
+  var state = { images: [], mode: "random", activeId: null, maxUploadBytes: 4 * 1024 * 1024, title: "", subtitle: "", link: "", rev: 1, screensaverEnabled: true, renderMode: "inject", hiddenApps: [], appsRev: 0, shellAvailable: false, screenActive: false };
   var uploadSeq = 0;
   var shellPassword = "";
   var shellPollTimer = null;
@@ -728,6 +798,21 @@
   var uploadList = document.getElementById("uploadList");
   var toastEl = document.getElementById("toast");
   var toastTimer = null;
+  var controlActive = false;
+  var controlTimer = null;
+  var controlUrl = null;
+  var controlPointer = null;
+  var controlLastFrame = 0;
+  var controlStage = document.getElementById("screenStage");
+  var controlImg = document.getElementById("screenImg");
+  var controlPlaceholder = document.getElementById("screenPlaceholder");
+  var controlStateTag = document.getElementById("controlStateTag");
+  var controlStatus = document.getElementById("controlStatus");
+  var controlStartBtn = document.getElementById("controlStartBtn");
+  var controlStopBtn = document.getElementById("controlStopBtn");
+  var controlBackBtn = document.getElementById("controlBackBtn");
+  var controlHomeBtn = document.getElementById("controlHomeBtn");
+  var controlRecentsBtn = document.getElementById("controlRecentsBtn");
 
   function baseUrl() {
     return location.origin + "/screen.jpg";
@@ -771,6 +856,7 @@
   async function refresh() {
     state = await api("/api/state");
     render();
+    applyControlState();
     appView.hidden = false;
     loginView.hidden = true;
     loadApps();
@@ -937,6 +1023,180 @@
       card.appendChild(body);
       gallery.appendChild(card);
     });
+  }
+
+  function applyControlState() {
+    var active = state.screenActive === true;
+    if (active && !controlActive) {
+      startControlLoop();
+    } else if (!active && controlActive) {
+      stopControlLoop(true);
+    }
+    updateControlUi();
+  }
+
+  function updateControlUi() {
+    controlStateTag.textContent = controlActive ? "控屏中" : "未开启";
+    controlStartBtn.disabled = controlActive;
+    controlStopBtn.disabled = !controlActive;
+    [controlBackBtn, controlHomeBtn, controlRecentsBtn].forEach(function (btn) {
+      btn.disabled = !controlActive;
+    });
+  }
+
+  function startControlLoop() {
+    if (controlActive) return;
+    controlActive = true;
+    controlPlaceholder.hidden = true;
+    controlImg.hidden = false;
+    updateControlUi();
+    controlStatus.textContent = "正在获取画面…";
+    refreshControlFrame();
+  }
+
+  function stopControlLoop(fromServer) {
+    controlActive = false;
+    if (controlTimer) {
+      clearTimeout(controlTimer);
+      controlTimer = null;
+    }
+    if (controlUrl) {
+      URL.revokeObjectURL(controlUrl);
+      controlUrl = null;
+    }
+    controlImg.removeAttribute("src");
+    controlImg.hidden = true;
+    controlPlaceholder.hidden = false;
+    controlStatus.textContent = "—";
+    updateControlUi();
+    if (!fromServer) {
+      fetch("/api/screen/active", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: false }),
+      }).catch(function () {});
+    }
+  }
+
+  async function refreshControlFrame() {
+    if (!controlActive) return;
+    try {
+      var res = await fetch("/api/screen.jpg?t=" + Date.now(), { credentials: "same-origin" });
+      if (res.status === 401) { showLogin(); return; }
+      if (res.ok) {
+        var blob = await res.blob();
+        var next = URL.createObjectURL(blob);
+        if (controlUrl) URL.revokeObjectURL(controlUrl);
+        controlUrl = next;
+        controlImg.src = next;
+        controlImg.hidden = false;
+        controlPlaceholder.hidden = true;
+        controlLastFrame = Date.now();
+        var w = Number(res.headers.get("X-Screen-Width")) || 0;
+        var h = Number(res.headers.get("X-Screen-Height")) || 0;
+        if (w > 0 && h > 0) {
+          controlStage.style.aspectRatio = w + " / " + h;
+        }
+        var at = Number(res.headers.get("X-Screen-At")) || 0;
+        var when = at > 0 ? new Date(at).toLocaleTimeString() : "刚刚";
+        controlStatus.textContent = "画面 " + (w || "?") + "×" + (h || "?") +
+          " · 更新于 " + when + " · 点击画面可操作";
+      } else {
+        controlStatus.textContent = "等待设备上传画面…请确认模块 2.5.0 已安装并重启";
+      }
+    } catch (err) {
+      controlStatus.textContent = "取画面失败：" + err.message;
+    }
+    controlTimer = setTimeout(refreshControlFrame, 550);
+  }
+
+  async function setControlActive(active) {
+    try {
+      await api("/api/screen/active", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: active }),
+      });
+      state.screenActive = active;
+      if (active) {
+        startControlLoop();
+        showToast("已开启控屏，等待音箱上传画面");
+      } else {
+        stopControlLoop(true);
+        showToast("已停止控屏");
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function controlRect() {
+    return controlImg.getBoundingClientRect();
+  }
+
+  function controlPoint(event) {
+    var rect = controlRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+    };
+  }
+
+  async function sendControlInput(payload) {
+    if (!controlActive) return;
+    try {
+      await api("/api/screen/input", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  controlImg.addEventListener("pointerdown", function (event) {
+    if (!controlActive) return;
+    var point = controlPoint(event);
+    if (!point) return;
+    controlPointer = { start: point, at: Date.now(), moved: false };
+    try { controlImg.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
+    event.preventDefault();
+  });
+
+  controlImg.addEventListener("pointerup", function (event) {
+    if (!controlActive || !controlPointer) return;
+    var point = controlPoint(event);
+    var start = controlPointer.start;
+    var elapsed = Date.now() - controlPointer.at;
+    controlPointer = null;
+    if (!point) return;
+    var dx = point.x - start.x;
+    var dy = point.y - start.y;
+    var distance = Math.sqrt(dx * dx + dy * dy);
+    if (distance < 0.025) {
+      sendControlInput({ type: "tap", x: start.x, y: start.y });
+    } else {
+      sendControlInput({
+        type: "swipe",
+        x: start.x,
+        y: start.y,
+        x2: point.x,
+        y2: point.y,
+        duration: Math.max(80, Math.min(900, elapsed || 260)),
+      });
+    }
+    event.preventDefault();
+  });
+
+  controlImg.addEventListener("pointercancel", function () {
+    controlPointer = null;
+  });
+
+  function sendKey(key) {
+    sendControlInput({ type: "key", key: key });
   }
 
   async function activate(img) {
@@ -1443,6 +1703,22 @@
   fileInput.addEventListener("change", function () {
     uploadFiles(fileInput.files);
     fileInput.value = "";
+  });
+
+  controlStartBtn.addEventListener("click", function () { setControlActive(true); });
+  controlStopBtn.addEventListener("click", function () { setControlActive(false); });
+  controlBackBtn.addEventListener("click", function () { sendKey(4); });
+  controlHomeBtn.addEventListener("click", function () { sendKey(3); });
+  controlRecentsBtn.addEventListener("click", function () { sendKey(187); });
+
+  window.addEventListener("pagehide", function () {
+    if (!controlActive) return;
+    try {
+      navigator.sendBeacon(
+        "/api/screen/active",
+        new Blob([JSON.stringify({ active: false })], { type: "application/json" }),
+      );
+    } catch (e) { /* ignore */ }
   });
 
   refresh().catch(function (err) {
