@@ -24,6 +24,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -156,6 +157,8 @@ public class MicoHook implements IXposedHookLoadPackage {
     private static volatile long sLastScreenErrorLog;
     private static volatile boolean sViaChecked;
     private static volatile boolean sViaAvailable;
+    private static volatile String sLastJumpUrl = "";
+    private static volatile long sLastJumpAt;
 
     /**
      * Injected pictorials are mutated in place, so a snapshot of the original
@@ -234,6 +237,11 @@ public class MicoHook implements IXposedHookLoadPackage {
             hookPictorialClick(lpparam.classLoader);
         } catch (Throwable t) {
             log("hookPictorialClick failed: " + t);
+        }
+        try {
+            hookBlockedLinkToast(lpparam.classLoader);
+        } catch (Throwable t) {
+            log("hookBlockedLinkToast failed: " + t);
         }
         try {
             hookApplicationCreate();
@@ -508,7 +516,15 @@ public class MicoHook implements IXposedHookLoadPackage {
                     return;
                 }
                 String link = linkFor(param.thisObject);
-                param.setResult(link == null ? "" : link);
+                String result = link == null ? "" : link;
+                if (!TextUtils.isEmpty(result)) {
+                    // xe.x.k() calls getJumpUrl() right before it decides to show
+                    // the misleading "intent_parse_failed" toast, so remembering
+                    // the last non-empty value lets us rescue that exact click.
+                    sLastJumpUrl = result;
+                    sLastJumpAt = System.currentTimeMillis();
+                }
+                param.setResult(result);
             }
         });
     }
@@ -971,7 +987,10 @@ public class MicoHook implements IXposedHookLoadPackage {
             return false;
         }
         if (isWebUrl(target)) {
-            return openWithVia(context, target);
+            // Via first, then any installed browser. The stock handler shows
+            // "页面请求异常" for http(s) links (it only understands intent://),
+            // so never let a web link fall through to it.
+            return openWithVia(context, target) || openWithBrowser(context, target);
         }
         Intent intent = resolveTarget(context, target);
         if (intent == null) {
@@ -1019,12 +1038,26 @@ public class MicoHook implements IXposedHookLoadPackage {
         }
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
             intent.setPackage(VIA_PACKAGE);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(intent);
             return true;
         } catch (Throwable t) {
             log("via open: " + t);
+            return false;
+        }
+    }
+
+    private static boolean openWithBrowser(Context context, String url) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (Throwable t) {
+            log("web open: " + t);
             return false;
         }
     }
@@ -1154,7 +1187,7 @@ public class MicoHook implements IXposedHookLoadPackage {
     private void hookPictorialClick(ClassLoader classLoader) {
         try {
             Class<?> clickClass = XposedHelpers.findClass("xe.x", classLoader);
-            XposedBridge.hookAllMethods(clickClass, "k", new XC_MethodHook() {
+            XC_MethodHook hook = new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (param.args == null || param.args.length < 2) {
@@ -1175,8 +1208,13 @@ public class MicoHook implements IXposedHookLoadPackage {
                     } catch (Throwable t) {
                         return;
                     }
+                    if (!TextUtils.isEmpty(url)) {
+                        sLastJumpUrl = url;
+                        sLastJumpAt = System.currentTimeMillis();
+                    }
                     String target = matchConfiguredTarget(url);
                     if (target == null) {
+                        log("click unmatched url: " + url);
                         return;
                     }
                     if (openTarget((Context) param.args[0], target)) {
@@ -1184,11 +1222,102 @@ public class MicoHook implements IXposedHookLoadPackage {
                         log("click intercept: " + target);
                     }
                 }
-            });
-            log("pictorial click hook installed");
+            };
+
+            // Hook by signature instead of the obfuscated name so a firmware
+            // update that renames k(Context, String) is still covered.
+            int hooked = 0;
+            for (Method method : clickClass.getDeclaredMethods()) {
+                Class<?>[] types = method.getParameterTypes();
+                if (types.length == 2 && types[0] == Context.class
+                        && types[1] == String.class
+                        && method.getReturnType() == Void.TYPE) {
+                    XposedBridge.hookMethod(method, hook);
+                    hooked++;
+                }
+            }
+            if (hooked == 0) {
+                XposedBridge.hookAllMethods(clickClass, "k", hook);
+                hooked = 1;
+            }
+            log("pictorial click hook installed (" + hooked + " method(s))");
         } catch (Throwable t) {
             log("pictorial click hook failed: " + t);
         }
+    }
+
+    /**
+     * The stock click handler rejects every non-intent URL with a
+     * "页面请求异常，请稍后重试" toast. If our click hook above was not reached
+     * (renamed method, unusual firmware), suppress that exact toast and open
+     * the remembered configured link instead.
+     */
+    private void hookBlockedLinkToast(ClassLoader classLoader) {
+        try {
+            Class<?> toastClass = XposedHelpers.findClass(
+                    "android.widget.Toast", classLoader);
+            XposedBridge.hookAllMethods(toastClass, "show", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        Object self = param.thisObject;
+                        if (!(self instanceof Toast)) {
+                            return;
+                        }
+                        String message = toastText((Toast) self);
+                        if (TextUtils.isEmpty(message)) {
+                            return;
+                        }
+                        if (!message.contains("页面请求异常")
+                                && !message.contains("请稍后重试")) {
+                            return;
+                        }
+                        String url = sLastJumpUrl;
+                        if (TextUtils.isEmpty(url)
+                                || System.currentTimeMillis() - sLastJumpAt > 5000L) {
+                            return;
+                        }
+                        Context context = AndroidAppHelper.currentApplication();
+                        if (context != null && openTarget(context, url)) {
+                            param.setResult(null);
+                            log("suppressed stock link error: " + url);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            log("blocked-link toast hook installed");
+        } catch (Throwable t) {
+            log("blocked-link toast hook failed: " + t);
+        }
+    }
+
+    private static String toastText(Toast toast) {
+        try {
+            CharSequence text = readViewText(toast.getView(), 0);
+            return text == null ? "" : text.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static CharSequence readViewText(View view, int depth) {
+        if (view == null || depth > 6) {
+            return null;
+        }
+        if (view instanceof TextView) {
+            return ((TextView) view).getText();
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                CharSequence text = readViewText(group.getChildAt(i), depth + 1);
+                if (!TextUtils.isEmpty(text)) {
+                    return text;
+                }
+            }
+        }
+        return null;
     }
 
     private static String matchConfiguredTarget(String value) {

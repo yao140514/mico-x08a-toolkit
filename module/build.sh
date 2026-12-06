@@ -45,10 +45,10 @@ echo "== sign =="
     --ks-key-alias mico_mod \
     --ks-pass pass:android \
     --key-pass pass:android \
-    --out "$ROOT/MicoHook-2.5.0.apk" \
+    --out "$ROOT/MicoHook-2.5.1.apk" \
     "$OUT/apk/aligned.apk"
-"$SDK/apksigner" verify --verbose "$ROOT/MicoHook-2.5.0.apk"
+"$SDK/apksigner" verify --verbose "$ROOT/MicoHook-2.5.1.apk"
 
 echo "== result =="
-ls -lh "$ROOT/MicoHook-2.5.0.apk"
-sha256sum "$ROOT/MicoHook-2.5.0.apk"
+ls -lh "$ROOT/MicoHook-2.5.1.apk"
+sha256sum "$ROOT/MicoHook-2.5.1.apk"

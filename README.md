@@ -93,6 +93,7 @@ KEYSTORE=/path/to/your.jks \
   - 指定组件：`com.example.app/.MainActivity?key=value`（参数会作为 Intent extras 传入）
   - Android Intent：`intent://…#Intent;scheme=…;package=…;end`（需模块 2.0.3 及以上；旧版原生会提前拦截并提示「页面请求异常」）
   - 裸包名：`com.example.app`（打开该应用默认入口）
+  - 2.5.1 起还会主动拦截原生对非 `intent://` 链接误报的「页面请求异常」提示，并按上述规则打开链接；网页链接优先 Via，Via 不可用时回退任意浏览器。
 - **渲染方式**：`原生注入` 更自然，直接替换原画报数据；`全屏覆盖` 作为兜底。两种模式都支持上述应用跳转。
 - **远程 Shell**：输入二级密码后执行命令，支持 Ctrl/Cmd + Enter。输出最多 32 KB，单条命令最长等待 60 秒。
 - **应用管理**：设备首次连接及点击「让音箱重新上报应用」后，网页显示应用列表；取消勾选即从「我的应用」隐藏。
