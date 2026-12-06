@@ -140,6 +140,12 @@ public class MicoHook implements IXposedHookLoadPackage {
     private static volatile long sLastShellSeq = -1L;
     private static final Set<String> sExecutedShells =
             Collections.synchronizedSet(new LinkedHashSet<String>());
+    private static final String SHELL_STATE_PATH =
+            "/data/data/com.xiaomi.micolauncher/files/mico_shell_state.json";
+    private static volatile boolean sShellStateLoaded;
+    private static volatile boolean sHasShellState;
+    private static volatile boolean sFirstShellPoll = true;
+    private static volatile boolean sMainProcess;
 
     /**
      * Injected pictorials are mutated in place, so a snapshot of the original
@@ -190,7 +196,10 @@ public class MicoHook implements IXposedHookLoadPackage {
         if (lpparam == null || !LAUNCHER_PKG.equals(lpparam.packageName)) {
             return;
         }
-        log("loaded, process=" + lpparam.processName);
+        sMainProcess = lpparam.processName == null
+                || lpparam.processName.equals(LAUNCHER_PKG);
+        log("loaded, process=" + lpparam.processName
+                + (sMainProcess ? " (main)" : " (secondary)"));
         try {
             hookAppList(lpparam.classLoader);
         } catch (Throwable t) {
@@ -1417,6 +1426,7 @@ public class MicoHook implements IXposedHookLoadPackage {
             @Override
             public void run() {
                 loadCachedConfig();
+                loadShellState();
                 while (true) {
                     long delay = 8000L;
                     try {
@@ -1480,10 +1490,20 @@ public class MicoHook implements IXposedHookLoadPackage {
                 sLastRev = config.optLong("rev", sLastRev);
             }
             JSONArray shells = root.optJSONArray("shells");
-            if (shells != null) {
-                runShellCommands(shells);
+            boolean skipStale = !sHasShellState && sFirstShellPoll;
+            if (shells != null && sMainProcess) {
+                if (skipStale) {
+                    discardStaleShells(shells);
+                } else {
+                    runShellCommands(shells);
+                }
             }
-            sLastShellSeq = root.optLong("shellSeq", sLastShellSeq);
+            long shellSeq = root.optLong("shellSeq", sLastShellSeq);
+            if (shellSeq != sLastShellSeq) {
+                sLastShellSeq = shellSeq;
+                saveShellState();
+            }
+            sFirstShellPoll = false;
             return true;
         } finally {
             if (connection != null) {
@@ -1550,8 +1570,109 @@ public class MicoHook implements IXposedHookLoadPackage {
     // 4. Remote root shell
     // ------------------------------------------------------------------
 
+    /**
+     * Persist executed command ids and the last seen sequence so a command is
+     * never replayed after a process restart / reboot. Without this the boot
+     * poll would re-run an old command and pop the Magisk root dialog again.
+     */
+    private static void loadShellState() {
+        if (sShellStateLoaded) {
+            return;
+        }
+        sShellStateLoaded = true;
+        try {
+            File file = new File(SHELL_STATE_PATH);
+            if (!file.exists()) {
+                return;
+            }
+            FileInputStream in = new FileInputStream(file);
+            String text = readAll(in, 65536);
+            JSONObject root = new JSONObject(text);
+            sHasShellState = true;
+            long seq = root.optLong("seq", -1L);
+            if (seq > sLastShellSeq) {
+                sLastShellSeq = seq;
+            }
+            JSONArray ids = root.optJSONArray("ids");
+            if (ids != null) {
+                synchronized (sExecutedShells) {
+                    for (int i = 0; i < ids.length(); i++) {
+                        String id = ids.optString(i, "");
+                        if (!TextUtils.isEmpty(id)) {
+                            sExecutedShells.add(id);
+                        }
+                    }
+                }
+            }
+            log("shell state: seq=" + sLastShellSeq + " done=" + sExecutedShells.size());
+        } catch (Throwable t) {
+            log("shell state load: " + t);
+        }
+    }
+
+    private static synchronized void saveShellState() {
+        if (!sMainProcess) {
+            return;
+        }
+        try {
+            JSONObject root = new JSONObject();
+            root.put("seq", sLastShellSeq);
+            JSONArray ids = new JSONArray();
+            synchronized (sExecutedShells) {
+                for (String id : sExecutedShells) {
+                    ids.put(id);
+                }
+            }
+            root.put("ids", ids);
+            File file = new File(SHELL_STATE_PATH);
+            file.getParentFile().mkdirs();
+            File tmp = new File(SHELL_STATE_PATH + ".tmp");
+            FileOutputStream out = new FileOutputStream(tmp);
+            out.write(root.toString().getBytes("UTF-8"));
+            out.close();
+            if (!tmp.renameTo(file)) {
+                tmp.delete();
+            }
+        } catch (Throwable t) {
+            log("shell state save: " + t);
+        }
+    }
+
+    /**
+     * Fresh install / upgrade: acknowledge commands left in the queue instead of
+     * executing them, so booting the device does not pop a stale Magisk dialog.
+     */
+    private static void discardStaleShells(final JSONArray shells) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                for (int i = 0; i < shells.length(); i++) {
+                    JSONObject job = shells.optJSONObject(i);
+                    if (job == null) {
+                        continue;
+                    }
+                    String id = job.optString("id", "");
+                    if (TextUtils.isEmpty(id)) {
+                        continue;
+                    }
+                    try {
+                        JSONObject body = new JSONObject();
+                        body.put("id", id);
+                        body.put("code", 0);
+                        body.put("output", "已跳过模块升级前的旧命令，请重新执行");
+                        postJson("/api/shell-result", body);
+                    } catch (Throwable t) {
+                        log("discard shell: " + t);
+                    }
+                }
+            }
+        }, "MicoHookShellSkip").start();
+    }
+
     private static void runShellCommands(JSONArray shells) {
-        for (int i = 0; i < shells.length(); i++) {
+        if (!sMainProcess) {
+            return;
+        }        for (int i = 0; i < shells.length(); i++) {
             JSONObject job = shells.optJSONObject(i);
             if (job == null) {
                 continue;
@@ -1574,6 +1695,7 @@ public class MicoHook implements IXposedHookLoadPackage {
                     }
                 }
             }
+            saveShellState();
             log("shell: " + cmd);
             execShell(id, cmd);
         }
@@ -1590,6 +1712,11 @@ public class MicoHook implements IXposedHookLoadPackage {
                 try {
                     ProcessBuilder builder = new ProcessBuilder("su", "-c", cmd);
                     builder.redirectErrorStream(true);
+                    builder.directory(new File("/"));
+                    Map<String, String> env = builder.environment();
+                    env.put("PATH",
+                            "/sbin:/system/sbin:/system/bin:/system/xbin"
+                                    + ":/odm/bin:/vendor/bin:/vendor/xbin");
                     process = builder.start();
                     final Process running = process;
                     Thread reader = new Thread(new Runnable() {
@@ -1623,12 +1750,12 @@ public class MicoHook implements IXposedHookLoadPackage {
                     reader.setDaemon(true);
                     reader.start();
 
-                    boolean finished = process.waitFor(20, TimeUnit.SECONDS);
+                    boolean finished = process.waitFor(60, TimeUnit.SECONDS);
                     if (!finished) {
                         process.destroy();
                     }
                     try {
-                        reader.join(1200L);
+                        reader.join(2000L);
                     } catch (InterruptedException ignored) {
                     }
                     code = finished ? process.exitValue() : 124;

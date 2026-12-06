@@ -109,8 +109,17 @@ KEYSTORE=/path/to/your.jks \
 | POST | `/api/apps/hidden` | 保存隐藏应用列表 |
 | POST | `/api/apps/launch` | 远程启动应用（需二级密码） |
 
+## 常见问题
+
+### 执行 Shell 提示 `Permission denied` / 开机弹出「『桌面』请求超级用户权限」
+
+- 这是 Magisk 的 root 授权窗口：模块以「小米桌面」的进程执行 `su`，首次执行必须由你在音箱屏幕上点「允许」。
+- 若之前点过「拒绝」：打开 Magisk → 超级用户 → 找到「桌面」→ 改为允许，再重新执行命令。
+- 2.0.1 起会把已执行的命令 ID 持久化，并只在主进程执行 Shell，因此重启不会重复执行旧命令、也不会重复弹授权窗口。
+- 单条命令最长等待 60 秒（留出在音箱上点授权的时间）。
+
 ## 已知限制
 
 - 仅验证于 X08A / Android 9 / LSPosed 1.9.2；其他机型类名可能不同。
 - 原生注入依赖 `Picture.Pictorial` 字段；系统大版本升级后可能失效，可切换到全屏覆盖。
-- Shell 依赖 Magisk `su`。
+- Shell 依赖 Magisk `su`；授权一次后 Magisk 会记住该 UID，通常不再询问。

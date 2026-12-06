@@ -652,7 +652,7 @@
           <h2>远程 Shell（root）</h2>
           <span class="tag" id="shellStateTag">二级密码保护</span>
         </div>
-        <p class="hint">命令通过实时通道下发到音箱，以 root（su）执行，输出会回传到下方。请务必设置 <code>SHELL_PASSWORD</code> 二级密码，并只在可信网络使用。</p>
+        <p class="hint">命令通过实时通道下发到音箱，以 root（su）执行，输出会回传到下方。首次执行时音箱会弹出 Magisk 授权窗口，请点『允许』；之后不再询问。请务必设置 <code>SHELL_PASSWORD</code> 二级密码，并只在可信网络使用。</p>
         <div class="url-row" style="margin:10px 0">
           <input id="shellPasswordInput" type="password" autocomplete="off" placeholder="二级密码（仅保存在当前页面内存）" style="flex:1 1 240px" />
           <button class="btn" id="shellSavePwdBtn" type="button">验证并记住</button>
@@ -1138,7 +1138,8 @@
     if (!(await ensureShellPassword())) return;
     var cmd = shellCmdInput.value.trim();
     if (!cmd) { showToast("请输入命令"); return; }
-    shellOutput.textContent = "$ " + cmd + "\n执行中…";
+    shellOutput.textContent = "$ " + cmd +
+      "\n执行中…（首次使用请在音箱屏幕上点『允许』，给『桌面』授予 root 权限）";
     try {
       var data = await api("/api/shell", {
         method: "POST",
@@ -1147,7 +1148,7 @@
       });
       if (!data.id) throw new Error("未拿到任务 ID");
       var started = Date.now();
-      while (Date.now() - started < 30000) {
+      while (Date.now() - started < 75000) {
         await new Promise(function (resolve) { setTimeout(resolve, 700); });
         var res = await fetch("/api/shell/result?id=" + encodeURIComponent(data.id), {
           credentials: "same-origin",
@@ -1155,13 +1156,22 @@
         });
         var payload = await res.json().catch(function () { return {}; });
         if (payload.result) {
-          shellOutput.textContent = "$ " + cmd + "\n" + (payload.result.output || "(无输出)") +
-            "\n[exit " + payload.result.code + "]";
+          var output = payload.result.output || "(无输出)";
+          var suffix = "";
+          if (
+            payload.result.code !== 0 &&
+            /permission denied|not allowed|eacces|exit 13/i.test(output)
+          ) {
+            suffix = "\n提示：root 授权未通过。请在音箱屏幕弹出的 Magisk 窗口点『允许』，" +
+              "然后重新执行；若没有弹窗，请在 Magisk 超级用户列表中检查『桌面』是否被拒绝。";
+          }
+          shellOutput.textContent = "$ " + cmd + "\n" + output +
+            "\n[exit " + payload.result.code + "]" + suffix;
           loadShellHistory();
           return;
         }
       }
-      shellOutput.textContent = "$ " + cmd + "\n等待设备响应超时（设备可能离线）";
+      shellOutput.textContent = "$ " + cmd + "\n等待设备响应超时（设备可能离线，或 root 授权窗口未处理）";
     } catch (err) {
       shellOutput.textContent = "错误：" + err.message;
     }
