@@ -89,7 +89,7 @@ KEYSTORE=/path/to/your.jks \
   - 网页：`https://example.com`
   - 应用 Scheme：`bilibili://video/123`
   - 指定组件：`com.example.app/.MainActivity?key=value`（参数会作为 Intent extras 传入）
-  - Android Intent：`intent://…#Intent;scheme=…;package=…;end`
+  - Android Intent：`intent://…#Intent;scheme=…;package=…;end`（需模块 2.0.3 及以上；旧版原生会提前拦截并提示「页面请求异常」）
   - 裸包名：`com.example.app`（打开该应用默认入口）
 - **渲染方式**：`原生注入` 更自然，直接替换原画报数据；`全屏覆盖` 作为兜底。两种模式都支持上述应用跳转。
 - **远程 Shell**：输入二级密码后执行命令，支持 Ctrl/Cmd + Enter。输出最多 32 KB，单条命令最长等待 60 秒。

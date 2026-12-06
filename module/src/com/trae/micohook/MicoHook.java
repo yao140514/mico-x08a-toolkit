@@ -221,6 +221,11 @@ public class MicoHook implements IXposedHookLoadPackage {
             log("hookJumpDispatch failed: " + t);
         }
         try {
+            hookPictorialClick(lpparam.classLoader);
+        } catch (Throwable t) {
+            log("hookPictorialClick failed: " + t);
+        }
+        try {
             hookApplicationCreate();
         } catch (Throwable t) {
             log("hookApplicationCreate failed: " + t);
@@ -1070,6 +1075,54 @@ public class MicoHook implements IXposedHookLoadPackage {
             log("jump dispatch hook installed");
         } catch (Throwable t) {
             log("jump dispatch hook failed: " + t);
+        }
+    }
+
+    /**
+     * Stock click handler: xe.x.k(Context, String). It reads Pictorial.getJumpUrl()
+     * itself and short-circuits any URL starting with "intent" to a
+     * "页面请求异常" toast, so intent:// never reaches h.a(). Intercept our own
+     * configured targets here, before that stock branching.
+     */
+    private void hookPictorialClick(ClassLoader classLoader) {
+        try {
+            Class<?> clickClass = XposedHelpers.findClass("xe.x", classLoader);
+            XposedBridge.hookAllMethods(clickClass, "k", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args == null || param.args.length < 2) {
+                        return;
+                    }
+                    if (!(param.args[0] instanceof Context)) {
+                        return;
+                    }
+                    String url;
+                    try {
+                        Object pictorial = XposedHelpers.getObjectField(
+                                param.thisObject, "b");
+                        if (pictorial == null) {
+                            return;
+                        }
+                        Object value = XposedHelpers.callMethod(pictorial, "getJumpUrl");
+                        url = value == null ? "" : value.toString();
+                    } catch (Throwable t) {
+                        return;
+                    }
+                    String target = matchConfiguredTarget(url);
+                    if (target == null) {
+                        return;
+                    }
+                    if (url.startsWith("http://") || url.startsWith("https://")) {
+                        return;
+                    }
+                    openTarget((Context) param.args[0], target);
+                    param.setResult(null);
+                    log("click intercept: " + target);
+                }
+            });
+            log("pictorial click hook installed");
+        } catch (Throwable t) {
+            log("pictorial click hook failed: " + t);
         }
     }
 

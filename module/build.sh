@@ -18,7 +18,7 @@ KEYSTORE="${KEYSTORE:-$ROOT/../tools/mico_mod.jks}"
 KS_PASS="${KS_PASS:-android}"
 KEY_ALIAS="${KEY_ALIAS:-mico_mod}"
 KEY_PASS="${KEY_PASS:-$KS_PASS}"
-APK_NAME="${APK_NAME:-MicoHook-2.0.2.apk}"
+APK_NAME="${APK_NAME:-MicoHook-2.0.3.apk}"
 
 if [ -n "${JAVA8_HOME:-}" ]; then
     export PATH="$JAVA8_HOME:$PATH"
