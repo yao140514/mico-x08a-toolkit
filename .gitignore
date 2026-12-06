@@ -1,0 +1,7 @@
+# build outputs
+module/build/
+module/*.apk
+site/node_modules/
+site/.wrangler/
+.DS_Store
+*.log

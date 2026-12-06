@@ -1,0 +1,1441 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>屏保图床 · 管理后台</title>
+<style>
+  :root {
+    --bg: #0a0b0e;
+    --panel: rgba(255, 255, 255, 0.032);
+    --panel-solid: #121419;
+    --line: rgba(255, 255, 255, 0.08);
+    --line-strong: rgba(255, 255, 255, 0.16);
+    --text: #f3f1ec;
+    --muted: #96968f;
+    --accent: #ff6900;
+    --accent-soft: rgba(255, 105, 0, 0.14);
+    --danger: #ff5c5c;
+    --radius: 18px;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { margin: 0; padding: 0; }
+
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(1100px 620px at 88% -12%, rgba(255, 105, 0, 0.13), transparent 62%),
+      radial-gradient(900px 560px at -12% 108%, rgba(64, 110, 255, 0.09), transparent 60%),
+      var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.55;
+  }
+
+  [hidden] { display: none !important; }
+
+  .muted { color: var(--muted); }
+  .small { font-size: 12.5px; }
+
+  button { font-family: inherit; }
+
+  /* ---------- 登录 ---------- */
+  .login-view {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+
+  .login-card {
+    width: 100%;
+    max-width: 420px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    padding: 36px 32px 32px;
+    backdrop-filter: blur(18px);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    color: var(--text);
+  }
+
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 18px rgba(255, 105, 0, 0.9);
+  }
+
+  .login-card h1 {
+    margin: 22px 0 8px;
+    font-size: 26px;
+    letter-spacing: -0.02em;
+  }
+
+  .login-card > .muted {
+    margin: 0 0 26px;
+    font-size: 13.5px;
+  }
+
+  .field { display: block; margin-bottom: 16px; }
+
+  .field > span {
+    display: block;
+    font-size: 12.5px;
+    color: var(--muted);
+    margin-bottom: 8px;
+    letter-spacing: 0.04em;
+  }
+
+  input, .url-input {
+    width: 100%;
+    background: #0b0d11;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    color: var(--text);
+    padding: 13px 15px;
+    font-size: 14.5px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  }
+
+  input:focus {
+    border-color: rgba(255, 105, 0, 0.55);
+    box-shadow: 0 0 0 3px rgba(255, 105, 0, 0.12);
+  }
+
+  .form-error {
+    margin: 14px 0 0;
+    color: var(--danger);
+    font-size: 13px;
+  }
+
+  /* ---------- 按钮 ---------- */
+  .btn {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text);
+    padding: 10px 18px;
+    border-radius: 11px;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+    white-space: nowrap;
+  }
+
+  .btn:hover { background: rgba(255, 255, 255, 0.09); border-color: var(--line-strong); }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .btn.primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: #fff;
+    box-shadow: 0 10px 28px rgba(255, 105, 0, 0.28);
+  }
+
+  .btn.primary:hover { background: #ff7a1f; }
+
+  .btn.ghost { background: transparent; }
+
+  .btn.small { padding: 7px 12px; font-size: 12.5px; border-radius: 9px; }
+
+  .btn.block { width: 100%; padding: 13px 18px; font-size: 14.5px; }
+
+  .btn.danger { color: #ff8b8b; }
+  .btn.danger:hover { background: rgba(255, 92, 92, 0.12); border-color: rgba(255, 92, 92, 0.4); }
+
+  .btn.accent { color: #ff8a3d; border-color: rgba(255, 105, 0, 0.35); background: var(--accent-soft); }
+  .btn.accent:hover { background: rgba(255, 105, 0, 0.22); }
+
+  button:focus-visible, .dropzone:focus-visible, input:focus-visible {
+    outline: 2px solid rgba(255, 105, 0, 0.75);
+    outline-offset: 2px;
+  }
+
+  /* ---------- 顶栏 ---------- */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px 32px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(10, 11, 14, 0.78);
+    backdrop-filter: blur(16px);
+  }
+
+  .topbar-right { display: flex; align-items: center; gap: 10px; }
+
+  .pill {
+    font-size: 12px;
+    color: #ffa46b;
+    background: var(--accent-soft);
+    border: 1px solid rgba(255, 105, 0, 0.28);
+    padding: 5px 12px;
+    border-radius: 999px;
+    letter-spacing: 0.02em;
+  }
+
+  .wrap {
+    width: 100%;
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 40px 24px 64px;
+  }
+
+  .hero {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+    margin-bottom: 28px;
+  }
+
+  .hero h1 {
+    margin: 0 0 8px;
+    font-size: clamp(24px, 3.4vw, 34px);
+    letter-spacing: -0.03em;
+    line-height: 1.2;
+  }
+
+  .hero p { margin: 0; max-width: 560px; }
+
+  .hero-stat {
+    text-align: right;
+    padding: 12px 20px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--panel);
+    min-width: 108px;
+  }
+
+  .hero-stat span {
+    display: block;
+    font-size: 30px;
+    font-weight: 700;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hero-stat small { color: var(--muted); font-size: 12px; }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 24px;
+    margin-bottom: 20px;
+    backdrop-filter: blur(10px);
+  }
+
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+
+  .panel-head h2 {
+    margin: 0;
+    font-size: 17px;
+    letter-spacing: -0.01em;
+  }
+
+  .tag {
+    font-size: 11.5px;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 4px 10px;
+    letter-spacing: 0.05em;
+  }
+
+  .url-row { display: flex; gap: 10px; flex-wrap: wrap; }
+
+  .url-input {
+    flex: 1 1 320px;
+    min-width: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    color: #ffd9bf;
+    background: #0a0c10;
+  }
+
+  .hint {
+    margin: 12px 0 0;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  .hint code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: #ffb37d;
+    background: rgba(255, 105, 0, 0.1);
+    padding: 1px 5px;
+    border-radius: 5px;
+  }
+
+  /* ---------- 模式切换 ---------- */
+  .seg {
+    display: inline-flex;
+    padding: 4px;
+    gap: 4px;
+    background: #0b0d11;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+
+  .seg-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 16px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease;
+  }
+
+  .seg-btn:hover { color: var(--text); }
+
+  .seg-btn.active {
+    background: var(--accent-soft);
+    color: #ff9b55;
+    box-shadow: inset 0 0 0 1px rgba(255, 105, 0, 0.28);
+  }
+
+  /* ---------- 上传 ---------- */
+  .dropzone {
+    margin-top: 16px;
+    border: 1.5px dashed rgba(255, 255, 255, 0.16);
+    border-radius: 16px;
+    padding: 34px 20px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.18s ease, background 0.18s ease;
+    background: rgba(255, 255, 255, 0.012);
+  }
+
+  .dropzone:hover, .dropzone.dragover {
+    border-color: rgba(255, 105, 0, 0.6);
+    background: rgba(255, 105, 0, 0.06);
+  }
+
+  .dropzone p { margin: 4px 0; font-size: 14px; }
+  .dropzone .muted { font-size: 12.5px; }
+
+  .drop-icon {
+    width: 42px;
+    height: 42px;
+    margin: 0 auto 10px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--accent-soft);
+    color: #ff9b55;
+  }
+
+  .upload-list { list-style: none; margin: 14px 0 0; padding: 0; }
+
+  .upload-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    margin-bottom: 8px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    font-size: 13px;
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  .upload-item .status { color: var(--muted); font-size: 12.5px; display: inline-flex; align-items: center; gap: 8px; }
+  .upload-item.done .status { color: #6fd39a; }
+  .upload-item.fail .status { color: var(--danger); }
+
+  .spinner {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.18);
+    border-top-color: var(--accent);
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---------- 图库 ---------- */
+  .gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+    gap: 16px;
+    margin-top: 22px;
+  }
+
+  .card {
+    position: relative;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--panel-solid);
+    transition: border-color 0.18s ease, transform 0.18s ease;
+  }
+
+  .card:hover { border-color: var(--line-strong); transform: translateY(-2px); }
+
+  .card.active { border-color: rgba(255, 105, 0, 0.55); box-shadow: 0 0 0 1px rgba(255, 105, 0, 0.25); }
+
+  .thumb {
+    aspect-ratio: 16 / 10;
+    background: #08090b;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #1a0d00;
+    background: var(--accent);
+    padding: 3px 9px;
+    border-radius: 999px;
+  }
+
+  .card-body { padding: 12px 13px 13px; }
+
+  .name {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .meta {
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .actions { display: flex; gap: 8px; margin-top: 11px; }
+
+  .actions .btn { flex: 1; text-align: center; }
+
+  .empty {
+    margin-top: 22px;
+    padding: 44px 20px;
+    text-align: center;
+    border: 1px dashed var(--line);
+    border-radius: 14px;
+    color: var(--muted);
+  }
+
+  .empty p { margin: 4px 0; }
+
+  .foot { text-align: center; margin-top: 34px; }
+
+  /* ---------- 提示 ---------- */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 30px;
+    transform: translateX(-50%) translateY(8px);
+    background: #1b1e24;
+    color: var(--text);
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    padding: 10px 20px;
+    font-size: 13px;
+    box-shadow: 0 16px 44px rgba(0, 0, 0, 0.5);
+    opacity: 0;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    z-index: 50;
+    max-width: calc(100vw - 40px);
+    text-align: center;
+  }
+
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 640px) {
+    .topbar { padding: 14px 18px; }
+    .wrap { padding: 28px 16px 48px; }
+    .panel { padding: 18px; }
+    .hero { flex-direction: column; align-items: flex-start; }
+    .hero-stat { align-self: stretch; display: flex; align-items: baseline; gap: 8px; text-align: left; }
+    .hero-stat span { font-size: 22px; }
+    .url-row .btn { flex: 1; }
+    .gallery { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+
+  <section id="loginView" class="login-view" hidden>
+    <form id="loginForm" class="login-card" autocomplete="on">
+      <div class="brand"><span class="dot"></span><span>MICO SCREEN</span></div>
+      <h1>屏保图床后台</h1>
+      <p class="muted">输入管理密码登录。密码保存在 Worker 的 <code>ADMIN_PASSWORD</code> 密钥中。</p>
+      <label class="field">
+        <span>管理密码</span>
+        <input id="passwordInput" type="password" required autocomplete="current-password" placeholder="请输入密码" />
+      </label>
+      <button class="btn primary block" type="submit" id="loginBtn">登录</button>
+      <p class="form-error" id="loginError" hidden></p>
+    </form>
+  </section>
+
+  <div id="appView" hidden>
+    <header class="topbar">
+      <div class="brand"><span class="dot"></span><span>MICO SCREEN</span></div>
+      <div class="topbar-right">
+        <span class="pill" id="modePill">随机轮播</span>
+        <button class="btn ghost small" id="logoutBtn" type="button">退出</button>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <div>
+          <h1>小爱触屏音箱 · 屏保图片</h1>
+          <p class="muted">图片和文字都在这里管理。音箱安装 MicoHook 模块后会自动读取下方配置，不需要再改音箱；未安装模块时也可以复制图片地址手动使用。</p>
+        </div>
+        <div class="hero-stat">
+          <span id="imageCount">0</span>
+          <small>张图片</small>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>手动图片地址</h2>
+          <span class="tag">GET · 直接返回图片</span>
+        </div>
+        <div class="url-row">
+          <input id="deviceUrl" class="url-input" readonly aria-label="手动图片地址" />
+          <button class="btn" id="copyBtn" type="button">复制</button>
+          <button class="btn ghost" id="versionBtn" type="button">换新链接</button>
+        </div>
+        <p class="hint">这里是可直接打开的单图地址。模块自动配置会用带 <code>{i}</code> 的版本，为每张屏保分配不同缓存键，实现多图轮播；未安装模块时原厂音箱没有填 URL 的入口。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>音箱自动配置</h2>
+          <span class="tag">GET · JSON</span>
+        </div>
+        <div class="url-row">
+          <input id="configUrl" class="url-input" readonly aria-label="音箱自动配置地址" />
+          <button class="btn" id="copyConfigBtn" type="button">复制</button>
+        </div>
+        <p class="hint">MicoHook 1.2+ 会自动读取这个地址：图片轮播、主标题、副标题都会跟随本页更新。首次使用需在 LSPosed 启用模块并重启音箱。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>屏保开关</h2>
+          <span class="pill" id="screenStatePill">自定义</span>
+        </div>
+        <div class="seg" role="group" aria-label="屏保开关">
+          <button class="seg-btn" data-screen="on" type="button">启用自定义</button>
+          <button class="seg-btn" data-screen="off" type="button">恢复原画报</button>
+        </div>
+        <div class="seg" role="group" aria-label="渲染方式" style="margin-top:10px">
+          <button class="seg-btn" data-render="inject" type="button">原生注入</button>
+          <button class="seg-btn" data-render="overlay" type="button">全屏覆盖</button>
+        </div>
+        <p class="hint" id="screenHint">关闭后音箱恢复小米原版画报；“我的应用”等其他功能不受影响。</p>
+        <p class="hint" id="renderHint">原生注入会直接替换画报内容，保留原时钟和交互；全屏覆盖兼容视频画报。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>屏保文字</h2>
+          <span class="tag">标题 / 副标题</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+          <label class="field">
+            <span>主标题</span>
+            <input id="titleInput" maxlength="80" placeholder="例如：我的小爱音箱" />
+          </label>
+          <label class="field">
+            <span>副标题</span>
+            <input id="subtitleInput" maxlength="160" placeholder="例如：派大星全家耍宝笑翻全场" />
+          </label>
+          <label class="field">
+            <span>点击跳转链接（可留空）</span>
+            <input id="linkInput" maxlength="500" placeholder="https://example.com" />
+          </label>
+        </div>
+        <div class="url-row" style="margin-top:12px">
+          <button class="btn primary" id="saveTextBtn" type="button">保存文字</button>
+          <button class="btn ghost" id="clearTextBtn" type="button">清空文字</button>
+        </div>
+        <p class="hint">保存后几秒内推送到音箱；两行都为空时恢复小米画报自带的文字。填写链接后，点击文字区域会打开该网址。</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>图片库</h2>
+          <div class="seg" role="group" aria-label="显示模式">
+            <button class="seg-btn" data-mode="random" type="button">随机轮播</button>
+            <button class="seg-btn" data-mode="fixed" type="button">固定单图</button>
+          </div>
+        </div>
+        <p class="hint" id="modeHint"></p>
+
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="上传图片">
+          <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden />
+          <div class="drop-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 16V4" /><path d="m6 10 6-6 6 6" /><path d="M4 20h16" />
+            </svg>
+          </div>
+          <p><strong>拖拽图片到这里</strong>，或点击选择</p>
+          <p class="muted">JPEG / PNG / WebP，单张不超过 4 MB；建议 1280×800 或 1920×1200 横屏图</p>
+        </div>
+
+        <ul id="uploadList" class="upload-list"></ul>
+
+        <div id="gallery" class="gallery"></div>
+        <div id="emptyState" class="empty" hidden>
+          <p>还没有图片，上传第一张吧。</p>
+          <p class="muted small">未上传前，设备地址会返回一张内置兜底图。</p>
+        </div>
+      </section>
+
+      <section class="panel" id="shellPanel">
+        <div class="panel-head">
+          <h2>远程 Shell（root）</h2>
+          <span class="tag" id="shellStateTag">二级密码保护</span>
+        </div>
+        <p class="hint">命令通过实时通道下发到音箱，以 root（su）执行，输出会回传到下方。请务必设置 <code>SHELL_PASSWORD</code> 二级密码，并只在可信网络使用。</p>
+        <div class="url-row" style="margin:10px 0">
+          <input id="shellPasswordInput" type="password" autocomplete="off" placeholder="二级密码（仅保存在当前页面内存）" style="flex:1 1 240px" />
+          <button class="btn" id="shellSavePwdBtn" type="button">验证并记住</button>
+        </div>
+        <textarea id="shellCmdInput" rows="3" placeholder="例如：pm list packages | head -30" style="width:100%;box-sizing:border-box;padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:#0b0d11;color:var(--text);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;resize:vertical"></textarea>
+        <div class="url-row" style="margin-top:10px">
+          <button class="btn primary" id="shellRunBtn" type="button">执行</button>
+          <button class="btn ghost" id="shellClearBtn" type="button">清空输出</button>
+        </div>
+        <pre id="shellOutput" style="margin-top:12px;min-height:70px;max-height:320px;overflow:auto;padding:12px 14px;border-radius:12px;background:#08090b;border:1px solid var(--line);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;white-space:pre-wrap;word-break:break-all;color:#c9e8c4">等待命令…</pre>
+        <div id="shellHistory" style="margin-top:12px"></div>
+      </section>
+
+      <section class="panel" id="appsPanel">
+        <div class="panel-head">
+          <h2>应用管理</h2>
+          <span class="tag" id="appsUpdatedTag">未读取</span>
+        </div>
+        <div class="url-row" style="margin-bottom:10px">
+          <button class="btn" id="appsRefreshBtn" type="button">让音箱重新上报应用</button>
+          <input id="appsSearchInput" placeholder="搜索应用名或包名" style="flex:1 1 220px" />
+        </div>
+        <p class="hint">取消勾选后，该应用会从桌面「我的应用」隐藏；「启动」按钮需要二级密码。设备上报后列表会自动保存在云端。</p>
+        <div id="appsList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin-top:14px"></div>
+      </section>
+
+      <footer class="foot muted small">Cloudflare Worker + KV + Durable Object · 图片仅保存在你自己的账户中</footer>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var state = { images: [], mode: "random", activeId: null, maxUploadBytes: 4 * 1024 * 1024, title: "", subtitle: "", link: "", rev: 1, screensaverEnabled: true, renderMode: "inject", hiddenApps: [], appsRev: 0, shellAvailable: false };
+  var uploadSeq = 0;
+  var shellPassword = "";
+  var shellPollTimer = null;
+  var deviceApps = [];
+  var appsUpdatedAt = null;
+
+  var loginView = document.getElementById("loginView");
+  var appView = document.getElementById("appView");
+  var loginForm = document.getElementById("loginForm");
+  var loginError = document.getElementById("loginError");
+  var loginBtn = document.getElementById("loginBtn");
+  var passwordInput = document.getElementById("passwordInput");
+  var gallery = document.getElementById("gallery");
+  var emptyState = document.getElementById("emptyState");
+  var imageCount = document.getElementById("imageCount");
+  var modePill = document.getElementById("modePill");
+  var modeHint = document.getElementById("modeHint");
+  var deviceUrl = document.getElementById("deviceUrl");
+  var configUrl = document.getElementById("configUrl");
+  var titleInput = document.getElementById("titleInput");
+  var subtitleInput = document.getElementById("subtitleInput");
+  var linkInput = document.getElementById("linkInput");
+  var shellPasswordInput = document.getElementById("shellPasswordInput");
+  var shellCmdInput = document.getElementById("shellCmdInput");
+  var shellOutput = document.getElementById("shellOutput");
+  var shellHistory = document.getElementById("shellHistory");
+  var shellStateTag = document.getElementById("shellStateTag");
+  var appsList = document.getElementById("appsList");
+  var appsUpdatedTag = document.getElementById("appsUpdatedTag");
+  var appsSearchInput = document.getElementById("appsSearchInput");
+  var screenStatePill = document.getElementById("screenStatePill");
+  var screenHint = document.getElementById("screenHint");
+  var renderHint = document.getElementById("renderHint");
+  var dropzone = document.getElementById("dropzone");
+  var fileInput = document.getElementById("fileInput");
+  var uploadList = document.getElementById("uploadList");
+  var toastEl = document.getElementById("toast");
+  var toastTimer = null;
+
+  function baseUrl() {
+    return location.origin + "/screen.jpg";
+  }
+
+  function deviceImageUrl() {
+    return baseUrl() + "?v=" + (state.rev || 1);
+  }
+
+  function showToast(message) {
+    toastEl.textContent = message;
+    toastEl.hidden = false;
+    requestAnimationFrame(function () { toastEl.classList.add("show"); });
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toastEl.classList.remove("show");
+      setTimeout(function () { toastEl.hidden = true; }, 220);
+    }, 2200);
+  }
+
+  function showLogin() {
+    appView.hidden = true;
+    loginView.hidden = false;
+    setTimeout(function () { passwordInput.focus(); }, 40);
+  }
+
+  async function api(path, options) {
+    var res = await fetch(path, Object.assign({ credentials: "same-origin" }, options || {}));
+    if (res.status === 401) {
+      showLogin();
+      throw new Error("未登录或登录已过期");
+    }
+    var data = null;
+    try { data = await res.json(); } catch (e) { data = {}; }
+    if (!res.ok) {
+      throw new Error((data && data.error) || ("请求失败 (" + res.status + ")"));
+    }
+    return data;
+  }
+
+  async function refresh() {
+    state = await api("/api/state");
+    render();
+    appView.hidden = false;
+    loginView.hidden = true;
+    loadApps();
+  }
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + " KB";
+    return (bytes / 1024 / 1024).toFixed(2) + " MB";
+  }
+
+  function formatDate(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    var p = function (n) { return String(n).padStart(2, "0"); };
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+
+  function render() {
+    imageCount.textContent = String(state.images.length);
+    modePill.textContent = state.mode === "fixed" ? "固定单图" : "随机轮播";
+    modeHint.textContent = state.mode === "fixed"
+      ? "固定展示选中的图片。点击任意图片的“设为当前”切换。"
+      : "每次请求从图库中随机返回一张。音箱有缓存，实际刷新频率取决于设备。";
+
+    document.querySelectorAll(".seg-btn[data-mode]").forEach(function (btn) {
+      var active = btn.getAttribute("data-mode") === state.mode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+
+    var screenOn = state.screensaverEnabled !== false;
+    screenStatePill.textContent = screenOn ? "自定义" : "原画报";
+    screenHint.textContent = screenOn
+      ? "当前显示自定义屏保。关闭后几秒内恢复小米原版画报，“我的应用”等其他功能不受影响。"
+      : "当前已恢复小米原版画报。重新启用后几秒内切回自定义屏保。";
+    document.querySelectorAll(".seg-btn[data-screen]").forEach(function (btn) {
+      var active = btn.getAttribute("data-screen") === (screenOn ? "on" : "off");
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+
+    var renderMode = state.renderMode === "overlay" ? "overlay" : "inject";
+    renderHint.textContent = renderMode === "overlay"
+      ? "当前为全屏覆盖模式：直接盖一层自定义图片，兼容视频画报，但交互和时钟是模块自己的。"
+      : "当前为原生注入模式：把图片和文字注入原画报，保留原时钟和交互；如遇视频画报不生效可切到全屏覆盖。";
+    document.querySelectorAll(".seg-btn[data-render]").forEach(function (btn) {
+      var active = btn.getAttribute("data-render") === renderMode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+
+    deviceUrl.value = deviceImageUrl();
+    configUrl.value = location.origin + "/device.json";
+    if (document.activeElement !== titleInput) titleInput.value = state.title || "";
+    if (document.activeElement !== subtitleInput) subtitleInput.value = state.subtitle || "";
+    if (document.activeElement !== linkInput) linkInput.value = state.link || "";
+    shellStateTag.textContent = state.shellAvailable ? "二级密码保护" : "未配置 SHELL_PASSWORD";
+
+    gallery.textContent = "";
+    emptyState.hidden = state.images.length > 0;
+    gallery.hidden = state.images.length === 0;
+
+    state.images.forEach(function (img) {
+      var isActive = state.mode === "fixed" && state.activeId === img.id;
+
+      var card = document.createElement("article");
+      card.className = "card" + (isActive ? " active" : "");
+
+      var thumb = document.createElement("div");
+      thumb.className = "thumb";
+      var el = document.createElement("img");
+      el.loading = "lazy";
+      el.alt = img.name;
+      el.src = "/api/images/" + img.id + "/file";
+      thumb.appendChild(el);
+      card.appendChild(thumb);
+
+      if (isActive) {
+        var badge = document.createElement("span");
+        badge.className = "badge";
+        badge.textContent = "当前使用";
+        card.appendChild(badge);
+      }
+
+      var body = document.createElement("div");
+      body.className = "card-body";
+
+      var name = document.createElement("div");
+      name.className = "name";
+      name.textContent = img.name;
+      name.title = img.name;
+      body.appendChild(name);
+
+      var meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = formatBytes(img.size) + " · " + formatDate(img.createdAt);
+      body.appendChild(meta);
+
+      var textEditor = document.createElement("div");
+      textEditor.style.cssText = "display:grid;gap:6px;margin-top:8px";
+
+      var imgTitleInput = document.createElement("input");
+      imgTitleInput.type = "text";
+      imgTitleInput.maxLength = 80;
+      imgTitleInput.placeholder = "这张图的主标题（留空用全局）";
+      imgTitleInput.value = img.title || "";
+      imgTitleInput.style.cssText = "width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:inherit;font:inherit";
+
+      var imgSubtitleInput = document.createElement("input");
+      imgSubtitleInput.type = "text";
+      imgSubtitleInput.maxLength = 160;
+      imgSubtitleInput.placeholder = "这张图的副标题（留空用全局）";
+      imgSubtitleInput.value = img.subtitle || "";
+      imgSubtitleInput.style.cssText = imgTitleInput.style.cssText;
+
+      var imgLinkInput = document.createElement("input");
+      imgLinkInput.type = "text";
+      imgLinkInput.maxLength = 500;
+      imgLinkInput.placeholder = "点击文字跳转链接（留空用全局）";
+      imgLinkInput.value = img.link || "";
+      imgLinkInput.style.cssText = imgTitleInput.style.cssText;
+
+      var imgTextBtn = document.createElement("button");
+      imgTextBtn.type = "button";
+      imgTextBtn.className = "btn small";
+      imgTextBtn.textContent = "保存这张图的文字";
+      imgTextBtn.addEventListener("click", function () {
+        saveImageText(img, imgTitleInput.value, imgSubtitleInput.value, imgLinkInput.value);
+      });
+
+      textEditor.appendChild(imgTitleInput);
+      textEditor.appendChild(imgSubtitleInput);
+      textEditor.appendChild(imgLinkInput);
+      textEditor.appendChild(imgTextBtn);
+      body.appendChild(textEditor);
+
+      var actions = document.createElement("div");
+      actions.className = "actions";
+
+      var useBtn = document.createElement("button");
+      useBtn.type = "button";
+      useBtn.className = "btn small accent";
+      useBtn.textContent = isActive ? "正在使用" : "设为当前";
+      useBtn.disabled = isActive;
+      useBtn.addEventListener("click", function () { activate(img); });
+      actions.appendChild(useBtn);
+
+      var delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn small danger";
+      delBtn.textContent = "删除";
+      delBtn.addEventListener("click", function () { remove(img); });
+      actions.appendChild(delBtn);
+
+      body.appendChild(actions);
+      card.appendChild(body);
+      gallery.appendChild(card);
+    });
+  }
+
+  async function activate(img) {
+    try {
+      await api("/api/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: img.id }),
+      });
+      await refresh();
+      showToast("已设为当前图片");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function remove(img) {
+    if (!window.confirm("确定删除「" + img.name + "」？此操作不可恢复。")) return;
+    try {
+      await api("/api/images/" + img.id, { method: "DELETE" });
+      await refresh();
+      showToast("已删除");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function setMode(mode) {
+    if (state.mode === mode) return;
+    try {
+      await api("/api/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: mode }),
+      });
+      await refresh();
+      showToast(mode === "fixed" ? "已切换到固定单图" : "已切换到随机轮播");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function setScreensaver(enabled) {
+    if ((state.screensaverEnabled !== false) === enabled) return;
+    try {
+      await api("/api/screen", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: enabled }),
+      });
+      await refresh();
+      showToast(enabled ? "已启用自定义屏保" : "已恢复原画报");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function setRenderMode(mode) {
+    if ((state.renderMode === "overlay" ? "overlay" : "inject") === mode) return;
+    try {
+      await api("/api/screen", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: state.screensaverEnabled !== false,
+          renderMode: mode,
+        }),
+      });
+      await refresh();
+      showToast(mode === "overlay" ? "已切换全屏覆盖" : "已切换原生注入");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function saveText(title, subtitle, link) {
+    try {
+      await api("/api/text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: title, subtitle: subtitle, link: link }),
+      });
+      await refresh();
+      showToast("全局文字已保存，几秒内推送");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function saveImageText(img, title, subtitle, link) {
+    try {
+      await api("/api/image-text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: img.id, title: title, subtitle: subtitle, link: link }),
+      });
+      await refresh();
+      showToast("这张图的文字已保存");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function addUploadRow(name) {
+    var li = document.createElement("li");
+    li.className = "upload-item";
+    var label = document.createElement("span");
+    label.className = "upload-name";
+    label.textContent = name;
+    var status = document.createElement("span");
+    status.className = "status";
+    var spinner = document.createElement("span");
+    spinner.className = "spinner";
+    var text = document.createElement("span");
+    text.textContent = "上传中";
+    status.appendChild(spinner);
+    status.appendChild(text);
+    li.appendChild(label);
+    li.appendChild(status);
+    uploadList.appendChild(li);
+
+    return {
+      done: function () {
+        li.classList.add("done");
+        spinner.remove();
+        text.textContent = "完成";
+        setTimeout(function () { li.remove(); }, 1800);
+      },
+      fail: function (message) {
+        li.classList.add("fail");
+        spinner.remove();
+        text.textContent = message;
+        setTimeout(function () { li.remove(); }, 5000);
+      },
+    };
+  }
+
+  async function uploadFiles(files) {
+    var list = Array.prototype.slice.call(files || []);
+    if (!list.length) return;
+    var uploaded = 0;
+
+    for (var i = 0; i < list.length; i += 1) {
+      var file = list[i];
+      if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
+        showToast("跳过不支持的文件：" + file.name);
+        continue;
+      }
+      if (file.size > state.maxUploadBytes) {
+        showToast(file.name + " 超过 4 MB，已跳过");
+        continue;
+      }
+      var row = addUploadRow(file.name);
+      try {
+        var form = new FormData();
+        form.append("file", file);
+        await api("/api/upload", { method: "POST", body: form });
+        row.done();
+        uploaded += 1;
+      } catch (err) {
+        row.fail(err.message);
+      }
+    }
+
+    if (uploaded > 0) {
+      await refresh();
+      showToast("已上传 " + uploaded + " 张图片");
+    }
+  }
+
+  function shellHeaders() {
+    return { "Content-Type": "application/json", "X-Shell-Password": shellPassword };
+  }
+
+  async function ensureShellPassword() {
+    if (shellPassword) return true;
+    var pwd = window.prompt("请输入二级密码（Worker 里的 SHELL_PASSWORD）");
+    if (!pwd) return false;
+    shellPassword = pwd;
+    shellPasswordInput.value = pwd;
+    return true;
+  }
+
+  async function verifyShellPassword() {
+    var pwd = shellPasswordInput.value.trim();
+    if (!pwd) { showToast("请先输入二级密码"); return; }
+    shellPassword = pwd;
+    try {
+      var res = await fetch("/api/shell/list", {
+        credentials: "same-origin",
+        headers: { "X-Shell-Password": pwd },
+      });
+      if (!res.ok) {
+        var data = await res.json().catch(function () { return {}; });
+        throw new Error(data.error || "密码错误");
+      }
+      showToast("二级密码已验证");
+      await loadShellHistory();
+    } catch (err) {
+      shellPassword = "";
+      showToast(err.message);
+    }
+  }
+
+  async function runShell() {
+    if (!(await ensureShellPassword())) return;
+    var cmd = shellCmdInput.value.trim();
+    if (!cmd) { showToast("请输入命令"); return; }
+    shellOutput.textContent = "$ " + cmd + "\n执行中…";
+    try {
+      var data = await api("/api/shell", {
+        method: "POST",
+        headers: shellHeaders(),
+        body: JSON.stringify({ cmd: cmd }),
+      });
+      if (!data.id) throw new Error("未拿到任务 ID");
+      var started = Date.now();
+      while (Date.now() - started < 30000) {
+        await new Promise(function (resolve) { setTimeout(resolve, 700); });
+        var res = await fetch("/api/shell/result?id=" + encodeURIComponent(data.id), {
+          credentials: "same-origin",
+          headers: { "X-Shell-Password": shellPassword },
+        });
+        var payload = await res.json().catch(function () { return {}; });
+        if (payload.result) {
+          shellOutput.textContent = "$ " + cmd + "\n" + (payload.result.output || "(无输出)") +
+            "\n[exit " + payload.result.code + "]";
+          loadShellHistory();
+          return;
+        }
+      }
+      shellOutput.textContent = "$ " + cmd + "\n等待设备响应超时（设备可能离线）";
+    } catch (err) {
+      shellOutput.textContent = "错误：" + err.message;
+    }
+  }
+
+  async function loadShellHistory() {
+    if (!shellPassword) return;
+    try {
+      var res = await fetch("/api/shell/list", {
+        credentials: "same-origin",
+        headers: { "X-Shell-Password": shellPassword },
+      });
+      if (!res.ok) return;
+      var data = await res.json();
+      shellHistory.textContent = "";
+      (data.pending || []).forEach(function (job) {
+        var row = document.createElement("div");
+        row.className = "hint";
+        row.textContent = "等待执行：" + job.cmd;
+        shellHistory.appendChild(row);
+      });
+      (data.results || []).slice(-5).reverse().forEach(function (job) {
+        var row = document.createElement("div");
+        row.className = "hint";
+        row.style.cssText = "margin-top:8px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.02);white-space:pre-wrap;word-break:break-all";
+        row.textContent = "$ " + job.cmd + "\n" + (job.output || "(无输出)") + "\n[exit " + job.code + "]";
+        shellHistory.appendChild(row);
+      });
+    } catch (err) {
+      /* ignore */
+    }
+  }
+
+  async function loadApps() {
+    try {
+      var data = await api("/api/apps");
+      deviceApps = data.apps || [];
+      appsUpdatedAt = data.updatedAt || null;
+      state.hiddenApps = data.hiddenApps || [];
+      appsUpdatedTag.textContent = appsUpdatedAt
+        ? "更新于 " + formatDate(appsUpdatedAt)
+        : "设备尚未上报";
+      renderApps();
+    } catch (err) {
+      /* ignore */
+    }
+  }
+
+  function renderApps() {
+    if (!appsList) return;
+    appsList.textContent = "";
+    var filter = (appsSearchInput.value || "").trim().toLowerCase();
+    var list = deviceApps.filter(function (app) {
+      if (!filter) return true;
+      return (app.label || "").toLowerCase().indexOf(filter) !== -1 ||
+        (app.pkg || "").toLowerCase().indexOf(filter) !== -1;
+    });
+    if (!list.length) {
+      var empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = deviceApps.length
+        ? "没有匹配的应用"
+        : "还没有设备应用列表，点击上方「让音箱重新上报应用」。";
+      appsList.appendChild(empty);
+      return;
+    }
+    list.forEach(function (app) {
+      var row = document.createElement("div");
+      row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 11px;border:1px solid var(--line);border-radius:11px;background:rgba(255,255,255,.02)";
+
+      var label = document.createElement("label");
+      label.style.cssText = "display:flex;align-items:center;gap:9px;min-width:0;cursor:pointer";
+      var checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = state.hiddenApps.indexOf(app.pkg) === -1;
+      checkbox.addEventListener("change", function () {
+        setAppHidden(app.pkg, !checkbox.checked);
+      });
+      var info = document.createElement("span");
+      info.style.cssText = "min-width:0";
+      var name = document.createElement("span");
+      name.style.cssText = "display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+      name.textContent = app.label || app.pkg;
+      var pkg = document.createElement("span");
+      pkg.className = "muted small";
+      pkg.style.cssText = "display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+      pkg.textContent = app.pkg;
+      info.appendChild(name);
+      info.appendChild(pkg);
+      label.appendChild(checkbox);
+      label.appendChild(info);
+
+      var launch = document.createElement("button");
+      launch.type = "button";
+      launch.className = "btn small";
+      launch.textContent = "启动";
+      launch.addEventListener("click", function () { launchApp(app.pkg); });
+
+      row.appendChild(label);
+      row.appendChild(launch);
+      appsList.appendChild(row);
+    });
+  }
+
+  async function setAppHidden(pkg, hidden) {
+    var next = state.hiddenApps.filter(function (value) { return value !== pkg; });
+    if (hidden) next.push(pkg);
+    try {
+      await api("/api/apps/hidden", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hidden: next }),
+      });
+      state.hiddenApps = next;
+      showToast(hidden ? "已从「我的应用」隐藏" : "已恢复显示");
+    } catch (err) {
+      showToast(err.message);
+      renderApps();
+    }
+  }
+
+  async function launchApp(pkg) {
+    if (!(await ensureShellPassword())) return;
+    try {
+      await api("/api/apps/launch", {
+        method: "POST",
+        headers: shellHeaders(),
+        body: JSON.stringify({ id: pkg }),
+      });
+      showToast("启动命令已发送");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function requestAppsReport() {
+    try {
+      await api("/api/apps/request", { method: "POST" });
+      showToast("已请求音箱上报，几秒后自动刷新");
+      setTimeout(loadApps, 5000);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+
+  loginForm.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    loginError.hidden = true;
+    loginBtn.disabled = true;
+    try {
+      var res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: passwordInput.value }),
+      });
+      var data = {};
+      try { data = await res.json(); } catch (e) { data = {}; }
+      if (!res.ok) throw new Error(data.error || "登录失败");
+      passwordInput.value = "";
+      await refresh();
+    } catch (err) {
+      loginError.textContent = err.message;
+      loginError.hidden = false;
+    } finally {
+      loginBtn.disabled = false;
+    }
+  });
+
+  document.getElementById("logoutBtn").addEventListener("click", async function () {
+    try { await fetch("/api/logout", { method: "POST" }); } catch (e) { /* ignore */ }
+    showLogin();
+  });
+
+  document.getElementById("copyBtn").addEventListener("click", async function () {
+    var text = deviceUrl.value || baseUrl();
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("地址已复制");
+    } catch (err) {
+      deviceUrl.select();
+      document.execCommand("copy");
+      showToast("地址已复制");
+    }
+  });
+
+  document.getElementById("versionBtn").addEventListener("click", function () {
+    deviceUrl.value = baseUrl() + "?v=" + Date.now();
+    showToast("已生成新链接");
+  });
+
+  document.getElementById("copyConfigBtn").addEventListener("click", async function () {
+    var text = configUrl.value || (location.origin + "/device.json");
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("配置地址已复制");
+    } catch (err) {
+      configUrl.select();
+      document.execCommand("copy");
+      showToast("配置地址已复制");
+    }
+  });
+
+  document.getElementById("saveTextBtn").addEventListener("click", function () {
+    saveText(titleInput.value, subtitleInput.value, linkInput.value);
+  });
+
+  document.getElementById("clearTextBtn").addEventListener("click", function () {
+    titleInput.value = "";
+    subtitleInput.value = "";
+    linkInput.value = "";
+    saveText("", "", "");
+  });
+
+  document.getElementById("shellSavePwdBtn").addEventListener("click", verifyShellPassword);
+  document.getElementById("shellRunBtn").addEventListener("click", runShell);
+  document.getElementById("shellClearBtn").addEventListener("click", function () {
+    shellOutput.textContent = "等待命令…";
+  });
+  shellCmdInput.addEventListener("keydown", function (event) {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      runShell();
+    }
+  });
+  document.getElementById("appsRefreshBtn").addEventListener("click", requestAppsReport);
+  appsSearchInput.addEventListener("input", renderApps);
+
+  document.querySelectorAll(".seg-btn[data-mode]").forEach(function (btn) {
+    btn.addEventListener("click", function () { setMode(btn.getAttribute("data-mode")); });
+  });
+
+  document.querySelectorAll(".seg-btn[data-screen]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      setScreensaver(btn.getAttribute("data-screen") === "on");
+    });
+  });
+
+  document.querySelectorAll(".seg-btn[data-render]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      setRenderMode(btn.getAttribute("data-render"));
+    });
+  });
+
+  dropzone.addEventListener("click", function () { fileInput.click(); });
+  dropzone.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      fileInput.click();
+    }
+  });
+  dropzone.addEventListener("dragover", function (event) {
+    event.preventDefault();
+    dropzone.classList.add("dragover");
+  });
+  dropzone.addEventListener("dragleave", function () { dropzone.classList.remove("dragover"); });
+  dropzone.addEventListener("drop", function (event) {
+    event.preventDefault();
+    dropzone.classList.remove("dragover");
+    uploadFiles(event.dataTransfer.files);
+  });
+  fileInput.addEventListener("change", function () {
+    uploadFiles(fileInput.files);
+    fileInput.value = "";
+  });
+
+  refresh().catch(function (err) {
+    if (err && err.message !== "未登录或登录已过期") {
+      showLogin();
+      loginError.textContent = err.message;
+      loginError.hidden = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+name = "mico-screensaver"
+main = "src/index.js"
+compatibility_date = "2025-11-01"
+workers_dev = false
+
+[[kv_namespaces]]
+binding = "SCREEN_KV"
+id = "c5fa088a79bc43b2bcd9f163139f136c"
+
+[[durable_objects.bindings]]
+name = "DEVICE_HUB"
+class_name = "DeviceHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DeviceHub"]
+
+[vars]
+PUBLIC_ORIGIN = "https://mico.yao0514.top"
+
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
+
+[[rules]]
+type = "Data"
+globs = ["**/*.jpg"]
+fallthrough = true
